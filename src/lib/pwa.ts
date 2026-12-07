@@ -28,6 +28,29 @@ export function registerServiceWorker(): void {
     return;
   }
 
+  if (!import.meta.env.PROD) {
+    // Ensure stale dev service workers never intercept Vite HMR modules
+    void navigator.serviceWorker
+      .getRegistrations()
+      .then((registrations) =>
+        Promise.all(registrations.map((reg) => reg.unregister())),
+      )
+      .catch(() => {});
+    if ('caches' in window) {
+      void caches
+        .keys()
+        .then((keys) =>
+          Promise.all(
+            keys
+              .filter((k) => k === 'folio-offline-dev')
+              .map((k) => caches.delete(k)),
+          ),
+        )
+        .catch(() => {});
+    }
+    return;
+  }
+
   window.addEventListener('load', () => {
     navigator.serviceWorker
       .register('./sw.js', { scope: './' })

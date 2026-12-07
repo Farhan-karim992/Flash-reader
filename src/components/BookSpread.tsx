@@ -32,6 +32,7 @@ interface BookSpreadProps {
   isPdf: boolean;
   slices?: BookPageSlice[];
   pdfImages?: Record<number, string>;
+  pdfError?: string | null;
   bookmarkedPages: Set<number>;
   settings: ReaderSettings;
   onPageChange: (nextPage: number) => void;
@@ -53,6 +54,7 @@ export const BookSpread = forwardRef<BookSpreadHandle, BookSpreadProps>(
       isPdf,
       slices,
       pdfImages,
+      pdfError,
       bookmarkedPages,
       settings,
       onPageChange,
@@ -341,6 +343,7 @@ export const BookSpread = forwardRef<BookSpreadHandle, BookSpreadProps>(
       bookTitle={bookTitle}
       slice={slices?.[idx]}
       pdfImageUrl={pdfImages?.[idx]}
+      pdfError={pdfError}
       isPdf={isPdf}
       isBookmarked={bookmarkedPages.has(idx)}
       settings={settings}

@@ -6,6 +6,7 @@ import {
   paginateChapters,
 } from './paginator';
 import { parseEpubFile, parseTextBook } from './parsers';
+import { createPdfDocumentParams } from './pdfRenderer';
 import { createSampleBook } from './sampleBooks';
 import {
   deleteBook,
@@ -90,6 +91,83 @@ describe('Book Parsers', () => {
     expect(book.author).toBe('Ada Lovelace');
     expect(content.chapters).toHaveLength(1);
     expect(content.chapters?.[0].title).toBe('Prologue');
+  });
+
+  it('extracts text from XHTML EPUBs with self-closing tags, mixed text nodes, and prefixed OPF', async () => {
+    const zip = new JSZip();
+    zip.file(
+      'META-INF/container.xml',
+      `<?xml version="1.0"?>
+      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+        <rootfiles>
+          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+        </rootfiles>
+      </container>`,
+    );
+    zip.file(
+      'OEBPS/content.opf',
+      `<?xml version="1.0" encoding="utf-8"?>
+      <opf:package xmlns:opf="http://www.idpf.org/2007/opf" version="2.0">
+        <opf:metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:title>Meditations</dc:title>
+          <dc:creator>Marcus Aurelius</dc:creator>
+        </opf:metadata>
+        <opf:manifest>
+          <opf:item id="ch1" href="Text/Book1.xhtml" media-type="application/xhtml+xml"/>
+        </opf:manifest>
+        <opf:spine>
+          <opf:itemref idref="ch1"/>
+        </opf:spine>
+      </opf:package>`,
+    );
+    zip.file(
+      'oebps/text/book1.xhtml',
+      `<?xml version="1.0" encoding="utf-8"?>
+      <html xmlns="http://www.w3.org/1999/xhtml">
+        <head>
+          <title/>
+          <script type="text/javascript" src="unused.js"/>
+        </head>
+        <body>
+          <div class="spacer"/>
+          <h2>The First Book</h2>
+          <a id="p1"/>From my grandfather <em>Verus</em> I learned good morals.<br/>
+          <div><span class="num">II.</span> From the reputation of my father I learned modesty.</div>
+        </body>
+      </html>`,
+    );
+
+    const buffer = await zip.generateAsync({ type: 'arraybuffer' });
+    const { book, content } = await parseEpubFile(
+      'meditations.epub',
+      buffer.byteLength,
+      buffer,
+    );
+
+    expect(book.title).toBe('Meditations');
+    expect(book.author).toBe('Marcus Aurelius');
+    expect(content.chapters).toHaveLength(1);
+
+    const blocks = content.chapters?.[0].blocks ?? [];
+    expect(blocks.map((b) => (b.type === 'paragraph' || b.type === 'heading' ? b.text : ''))).toEqual([
+      'The First Book',
+      'From my grandfather Verus I learned good morals.',
+      'II. From the reputation of my father I learned modesty.',
+    ]);
+  });
+
+  it('includes PDF.js cMap, standard font, wasm, and icc asset URLs over HTTP origins', () => {
+    const params = createPdfDocumentParams(
+      new ArrayBuffer(8),
+      'http://localhost:5173/',
+    );
+    expect(params.cMapUrl).toBe('http://localhost:5173/pdfjs/cmaps/');
+    expect(params.cMapPacked).toBe(true);
+    expect(params.standardFontDataUrl).toBe(
+      'http://localhost:5173/pdfjs/standard_fonts/',
+    );
+    expect(params.wasmUrl).toBe('http://localhost:5173/pdfjs/wasm/');
+    expect(params.iccUrl).toBe('http://localhost:5173/pdfjs/iccs/');
   });
 });
 

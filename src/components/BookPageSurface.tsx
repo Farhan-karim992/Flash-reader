@@ -8,6 +8,7 @@ interface BookPageSurfaceProps {
   bookTitle: string;
   slice?: BookPageSlice;
   pdfImageUrl?: string;
+  pdfError?: string | null;
   isPdf?: boolean;
   isBookmarked?: boolean;
   settings: ReaderSettings;
@@ -21,6 +22,7 @@ export function BookPageSurface({
   bookTitle,
   slice,
   pdfImageUrl,
+  pdfError = null,
   isPdf = false,
   isBookmarked = false,
   settings,
@@ -117,6 +119,14 @@ export function BookPageSurface({
                 draggable={false}
                 className="h-full w-full rounded-[2px] object-contain shadow-xs select-none"
               />
+            ) : pdfError ? (
+              <div
+                style={{ color: palette.mutedText }}
+                className="flex max-w-xs flex-col items-center gap-2 text-center text-xs"
+              >
+                <span className="font-semibold">Unable to render page {pageIndex + 1}</span>
+                <span className="opacity-80">{pdfError}</span>
+              </div>
             ) : (
               <div
                 style={{ color: palette.mutedText }}

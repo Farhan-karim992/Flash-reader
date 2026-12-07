@@ -3,6 +3,43 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
+function resolvePdfJsAssetDir(
+  subDir: string,
+  baseHref?: string,
+): string | undefined {
+  const href =
+    baseHref ??
+    (typeof window !== 'undefined' ? window.location?.href : undefined);
+  if (!href) return undefined;
+  try {
+    const url = new URL(`./pdfjs/${subDir}/`, href);
+    if (url.protocol === 'http:' || url.protocol === 'https:') {
+      return url.href;
+    }
+  } catch {
+    // Ignore non-HTTP base URLs (e.g. about:blank in tests)
+  }
+  return undefined;
+}
+
+export function createPdfDocumentParams(
+  buffer: ArrayBuffer,
+  baseHref?: string,
+) {
+  const cMapUrl = resolvePdfJsAssetDir('cmaps', baseHref);
+  const standardFontDataUrl = resolvePdfJsAssetDir('standard_fonts', baseHref);
+  const wasmUrl = resolvePdfJsAssetDir('wasm', baseHref);
+  const iccUrl = resolvePdfJsAssetDir('iccs', baseHref);
+
+  return {
+    data: new Uint8Array(buffer.slice(0)),
+    ...(cMapUrl ? { cMapUrl, cMapPacked: true } : {}),
+    ...(standardFontDataUrl ? { standardFontDataUrl } : {}),
+    ...(wasmUrl ? { wasmUrl } : {}),
+    ...(iccUrl ? { iccUrl } : {}),
+  };
+}
+
 export class PdfBookSession {
   private doc: pdfjsLib.PDFDocumentProxy | null = null;
   private cache = new Map<number, string>();
@@ -10,9 +47,7 @@ export class PdfBookSession {
   private destroyed = false;
 
   async load(buffer: ArrayBuffer): Promise<number> {
-    const task = pdfjsLib.getDocument({
-      data: new Uint8Array(buffer.slice(0)),
-    });
+    const task = pdfjsLib.getDocument(createPdfDocumentParams(buffer));
     this.doc = await task.promise;
     return this.doc.numPages;
   }

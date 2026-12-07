@@ -59,6 +59,7 @@ export function BookReader({
   const pdfSessionRef = useRef<PdfBookSession | null>(null);
   const [pdfReady, setPdfReady] = useState(false);
   const [pdfImages, setPdfImages] = useState<Record<number, string>>({});
+  const [pdfError, setPdfError] = useState<string | null>(null);
   const [pdfPageCount, setPdfPageCount] = useState(book.totalPages);
 
   // Responsive double vs single page spread
@@ -147,11 +148,20 @@ export function BookReader({
     pdfSessionRef.current = session;
     let active = true;
 
-    void session.load(content.buffer).then((count) => {
-      if (!active) return;
-      setPdfPageCount(count);
-      setPdfReady(true);
-    });
+    void session
+      .load(content.buffer)
+      .then((count) => {
+        if (!active) return;
+        setPdfError(null);
+        setPdfPageCount(count);
+        setPdfReady(true);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setPdfError(
+          err instanceof Error ? err.message : 'Failed to load PDF document.',
+        );
+      });
 
     return () => {
       active = false;
@@ -178,13 +188,21 @@ export function BookReader({
     const loadVisible = async () => {
       const updates: Record<number, string> = {};
       for (const idx of targetIndices.slice(0, 2)) {
-        const url = await session.renderPage(
-          idx,
-          contentBox.width + 48,
-          contentBox.height + 64,
-        );
-        if (!cancelled && url) {
-          updates[idx] = url;
+        try {
+          const url = await session.renderPage(
+            idx,
+            contentBox.width + 48,
+            contentBox.height + 64,
+          );
+          if (!cancelled && url) {
+            updates[idx] = url;
+          }
+        } catch (err) {
+          if (!cancelled) {
+            setPdfError(
+              err instanceof Error ? err.message : 'Failed to render PDF page.',
+            );
+          }
         }
       }
       if (!cancelled && Object.keys(updates).length > 0) {
@@ -201,7 +219,8 @@ export function BookReader({
                 prev[idx] === url ? prev : { ...prev, [idx]: url },
               );
             }
-          });
+          })
+          .catch(() => {});
       }
     };
 
@@ -406,6 +425,7 @@ export function BookReader({
           isPdf={book.format === 'pdf'}
           slices={pagination?.pages}
           pdfImages={pdfImages}
+          pdfError={pdfError}
           bookmarkedPages={bookmarkedPages}
           settings={settings}
           onPageChange={handlePageChange}

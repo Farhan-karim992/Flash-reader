@@ -9,6 +9,7 @@ import type {
   ParsedChapter,
   TocEntry,
 } from '../types/book';
+import { createPdfDocumentParams } from './pdfRenderer';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -91,11 +92,59 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
+function findZipFile(zip: JSZip, targetPath: string): JSZip.JSZipObject | null {
+  const normalized = targetPath.replace(/\\/g, '/').replace(/^\.?\//, '');
+  const exact = zip.file(normalized);
+  if (exact) return exact;
+
+  const lowerTarget = normalized.toLowerCase();
+  for (const [entryPath, entry] of Object.entries(zip.files)) {
+    if (entry.dir) continue;
+    const normalizedEntry = entryPath.replace(/\\/g, '/').replace(/^\.?\//, '');
+    if (normalizedEntry.toLowerCase() === lowerTarget) {
+      return entry;
+    }
+  }
+  return null;
+}
+
+function findElementsByLocalName(
+  root: Document | Element,
+  localName: string,
+): Element[] {
+  const nsMatches = Array.from(root.getElementsByTagNameNS('*', localName));
+  if (nsMatches.length > 0) return nsMatches;
+  return Array.from(root.getElementsByTagName(localName));
+}
+
+function parseMarkupDocument(
+  parser: DOMParser,
+  rawMarkup: string,
+  mediaType?: string,
+): Document {
+  const trimmed = rawMarkup.trimStart();
+  const looksLikeXhtml =
+    Boolean(mediaType && mediaType.toLowerCase().includes('xhtml')) ||
+    trimmed.startsWith('<?xml') ||
+    rawMarkup.includes('xmlns="http://www.w3.org/1999/xhtml"');
+
+  if (looksLikeXhtml) {
+    const xhtmlDoc = parser.parseFromString(rawMarkup, 'application/xhtml+xml');
+    const hasParserError =
+      xhtmlDoc.getElementsByTagName('parsererror').length > 0;
+    if (!hasParserError && xhtmlDoc.documentElement) {
+      return xhtmlDoc;
+    }
+  }
+
+  return parser.parseFromString(rawMarkup, 'text/html');
+}
+
 async function extractImageDataUrl(
   zip: JSZip,
   path: string,
 ): Promise<string | undefined> {
-  const entry = zip.file(path);
+  const entry = findZipFile(zip, path);
   if (!entry) return undefined;
   const buf = await entry.async('arraybuffer');
   const mime = mimeFromPath(path);
@@ -107,6 +156,68 @@ function normalizeWhitespace(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
+const IGNORED_HTML_TAGS = new Set([
+  'script',
+  'style',
+  'noscript',
+  'template',
+  'head',
+  'title',
+  'meta',
+  'link',
+]);
+
+const INLINE_HTML_TAGS = new Set([
+  'span',
+  'a',
+  'em',
+  'i',
+  'strong',
+  'b',
+  'u',
+  's',
+  'small',
+  'big',
+  'sub',
+  'sup',
+  'abbr',
+  'cite',
+  'code',
+  'dfn',
+  'kbd',
+  'mark',
+  'q',
+  'samp',
+  'time',
+  'var',
+  'font',
+  'ruby',
+  'rt',
+  'rp',
+  'bdo',
+  'bdi',
+  'wbr',
+  'ins',
+  'del',
+  'label',
+]);
+
+const HEADING_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
+const PARAGRAPH_TAGS = new Set(['p', 'li', 'pre', 'dt', 'dd', 'figcaption']);
+
+function getElementTagName(node: Element): string {
+  return (node.localName || node.tagName).toLowerCase();
+}
+
+function getImageSourceAttr(node: Element): string | null {
+  return (
+    node.getAttribute('src') ||
+    node.getAttributeNS('http://www.w3.org/1999/xlink', 'href') ||
+    node.getAttribute('xlink:href') ||
+    node.getAttribute('href')
+  );
+}
+
 async function extractBlocksFromDocument(
   doc: Document,
   zip: JSZip,
@@ -114,20 +225,133 @@ async function extractBlocksFromDocument(
   chapterIndex: number,
 ): Promise<ParsedBlock[]> {
   const blocks: ParsedBlock[] = [];
-  const root = doc.body ?? doc.documentElement;
+  const root =
+    doc.body ?? findElementsByLocalName(doc, 'body')[0] ?? doc.documentElement;
   if (!root) return blocks;
 
   let firstParagraphSeen = false;
 
-  async function walk(node: Element): Promise<void> {
-    const tag = node.tagName.toLowerCase();
-    if (tag === 'script' || tag === 'style' || tag === 'noscript') return;
+  const pushParagraph = (rawText: string) => {
+    const text = normalizeWhitespace(rawText);
+    if (!text) return;
+    blocks.push({
+      type: 'paragraph',
+      text,
+      isFirstInChapter: !firstParagraphSeen,
+    });
+    firstParagraphSeen = true;
+  };
 
-    if (tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4') {
+  const pushImageElement = async (imgNode: Element) => {
+    const srcAttr = getImageSourceAttr(imgNode);
+    if (!srcAttr) return;
+    if (srcAttr.startsWith('data:')) {
+      blocks.push({
+        type: 'image',
+        src: srcAttr,
+        alt: imgNode.getAttribute('alt') ?? undefined,
+      });
+      return;
+    }
+    if (srcAttr.startsWith('http://') || srcAttr.startsWith('https://')) {
+      return;
+    }
+    const resolved = resolveZipPath(chapterDir, srcAttr);
+    const dataUrl = await extractImageDataUrl(zip, resolved);
+    if (dataUrl) {
+      blocks.push({
+        type: 'image',
+        src: dataUrl,
+        alt: imgNode.getAttribute('alt') ?? undefined,
+      });
+    }
+  };
+
+  const extractImagesInside = async (node: Element) => {
+    const imgs = [
+      ...findElementsByLocalName(node, 'img'),
+      ...findElementsByLocalName(node, 'image'),
+    ];
+    for (const img of imgs) {
+      await pushImageElement(img);
+    }
+  };
+
+  const hasNonInlineDescendant = (node: Element): boolean => {
+    for (const child of Array.from(node.children)) {
+      const childTag = getElementTagName(child);
+      if (childTag === 'br' || !INLINE_HTML_TAGS.has(childTag)) {
+        return true;
+      }
+      if (hasNonInlineDescendant(child)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  async function walkContainer(node: Element): Promise<void> {
+    let inlineParts: string[] = [];
+
+    const flushInline = () => {
+      if (inlineParts.length === 0) return;
+      pushParagraph(inlineParts.join(''));
+      inlineParts = [];
+    };
+
+    for (const child of Array.from(node.childNodes)) {
+      if (child.nodeType === 3) {
+        if (child.nodeValue) {
+          inlineParts.push(child.nodeValue);
+        }
+        continue;
+      }
+
+      if (child.nodeType !== 1) continue;
+      const childEl = child as Element;
+      const childTag = getElementTagName(childEl);
+
+      if (IGNORED_HTML_TAGS.has(childTag)) {
+        continue;
+      }
+
+      if (childTag === 'br') {
+        flushInline();
+        continue;
+      }
+
+      if (INLINE_HTML_TAGS.has(childTag) && !hasNonInlineDescendant(childEl)) {
+        if (childEl.textContent) {
+          inlineParts.push(childEl.textContent);
+        }
+        continue;
+      }
+
+      if (INLINE_HTML_TAGS.has(childTag)) {
+        // Inline wrapper containing <br>, <img>, or nested block tags
+        flushInline();
+        await walkContainer(childEl);
+        continue;
+      }
+
+      flushInline();
+      await walkElement(childEl);
+    }
+
+    flushInline();
+  }
+
+  async function walkElement(node: Element): Promise<void> {
+    const tag = getElementTagName(node);
+    if (IGNORED_HTML_TAGS.has(tag)) return;
+
+    if (HEADING_TAGS.has(tag)) {
       const text = normalizeWhitespace(node.textContent ?? '');
       if (text) {
         const level = tag === 'h1' ? 1 : tag === 'h2' ? 2 : 3;
         blocks.push({ type: 'heading', level, text, chapterIndex });
+      } else {
+        await extractImagesInside(node);
       }
       return;
     }
@@ -136,6 +360,8 @@ async function extractBlocksFromDocument(
       const text = normalizeWhitespace(node.textContent ?? '');
       if (text) {
         blocks.push({ type: 'blockquote', text });
+      } else {
+        await extractImagesInside(node);
       }
       return;
     }
@@ -146,66 +372,23 @@ async function extractBlocksFromDocument(
     }
 
     if (tag === 'img' || tag === 'image') {
-      const srcAttr =
-        node.getAttribute('src') ||
-        node.getAttribute('xlink:href') ||
-        node.getAttribute('href');
-      if (srcAttr && !srcAttr.startsWith('http')) {
-        const resolved = resolveZipPath(chapterDir, srcAttr);
-        const dataUrl = await extractImageDataUrl(zip, resolved);
-        if (dataUrl) {
-          blocks.push({
-            type: 'image',
-            src: dataUrl,
-            alt: node.getAttribute('alt') ?? undefined,
-          });
-        }
-      }
+      await pushImageElement(node);
       return;
     }
 
-    if (tag === 'p' || tag === 'li' || tag === 'pre') {
-      // Check if paragraph wraps an image only
-      const imgs = node.querySelectorAll('img');
-      if (imgs.length > 0 && normalizeWhitespace(node.textContent ?? '') === '') {
-        for (const img of Array.from(imgs)) {
-          await walk(img);
-        }
-        return;
-      }
-
+    if (PARAGRAPH_TAGS.has(tag)) {
       const text = normalizeWhitespace(node.textContent ?? '');
       if (text) {
-        blocks.push({
-          type: 'paragraph',
-          text,
-          isFirstInChapter: !firstParagraphSeen,
-        });
-        firstParagraphSeen = true;
+        pushParagraph(text);
       }
+      await extractImagesInside(node);
       return;
     }
 
-    const childElements = Array.from(node.children);
-    if (childElements.length === 0) {
-      const text = normalizeWhitespace(node.textContent ?? '');
-      if (text) {
-        blocks.push({
-          type: 'paragraph',
-          text,
-          isFirstInChapter: !firstParagraphSeen,
-        });
-        firstParagraphSeen = true;
-      }
-      return;
-    }
-
-    for (const child of childElements) {
-      await walk(child);
-    }
+    await walkContainer(node);
   }
 
-  await walk(root);
+  await walkElement(root);
   return blocks;
 }
 
@@ -217,14 +400,14 @@ export async function parseEpubFile(
   const zip = await JSZip.loadAsync(buffer);
   const parser = new DOMParser();
 
-  const containerEntry = zip.file('META-INF/container.xml');
+  const containerEntry = findZipFile(zip, 'META-INF/container.xml');
   if (!containerEntry) {
     throw new Error('Invalid EPUB: missing META-INF/container.xml');
   }
 
   const containerXml = await containerEntry.async('text');
   const containerDoc = parser.parseFromString(containerXml, 'application/xml');
-  const rootfile = containerDoc.querySelector('rootfile');
+  const rootfile = findElementsByLocalName(containerDoc, 'rootfile')[0];
   const opfPath = rootfile?.getAttribute('full-path');
   if (!opfPath) {
     throw new Error('Invalid EPUB: missing OPF rootfile path');
@@ -233,7 +416,7 @@ export async function parseEpubFile(
   const opfDir = opfPath.includes('/')
     ? opfPath.slice(0, opfPath.lastIndexOf('/'))
     : '';
-  const opfEntry = zip.file(opfPath);
+  const opfEntry = findZipFile(zip, opfPath);
   if (!opfEntry) {
     throw new Error(`Invalid EPUB: cannot read ${opfPath}`);
   }
@@ -244,10 +427,10 @@ export async function parseEpubFile(
   const fallback = cleanFileTitle(fileName);
   const titleEl =
     opfDoc.getElementsByTagName('dc:title')[0] ??
-    opfDoc.querySelector('title');
+    findElementsByLocalName(opfDoc, 'title')[0];
   const authorEl =
     opfDoc.getElementsByTagName('dc:creator')[0] ??
-    opfDoc.querySelector('creator');
+    findElementsByLocalName(opfDoc, 'creator')[0];
 
   const title = normalizeWhitespace(titleEl?.textContent ?? '') || fallback.title;
   const author =
@@ -258,7 +441,7 @@ export async function parseEpubFile(
     string,
     { href: string; mediaType: string; properties: string }
   >();
-  for (const item of Array.from(opfDoc.querySelectorAll('manifest > item'))) {
+  for (const item of findElementsByLocalName(opfDoc, 'item')) {
     const id = item.getAttribute('id');
     const href = item.getAttribute('href');
     if (id && href) {
@@ -272,7 +455,7 @@ export async function parseEpubFile(
 
   // Locate cover image
   let coverDataUrl: string | undefined;
-  const coverMeta = Array.from(opfDoc.querySelectorAll('meta')).find(
+  const coverMeta = findElementsByLocalName(opfDoc, 'meta').find(
     (m) => m.getAttribute('name') === 'cover',
   );
   const coverId = coverMeta?.getAttribute('content');
@@ -309,17 +492,22 @@ export async function parseEpubFile(
     const ncxDir = ncxPath.includes('/')
       ? ncxPath.slice(0, ncxPath.lastIndexOf('/'))
       : '';
-    const ncxFile = zip.file(ncxPath);
+    const ncxFile = findZipFile(zip, ncxPath);
     if (ncxFile) {
       const ncxText = await ncxFile.async('text');
       const ncxDoc = parser.parseFromString(ncxText, 'application/xml');
-      for (const navPoint of Array.from(ncxDoc.querySelectorAll('navPoint'))) {
+      for (const navPoint of findElementsByLocalName(ncxDoc, 'navPoint')) {
+        const navLabel = findElementsByLocalName(navPoint, 'navLabel')[0];
         const label = normalizeWhitespace(
-          navPoint.querySelector('navLabel > text')?.textContent ?? '',
+          (navLabel
+            ? findElementsByLocalName(navLabel, 'text')[0]?.textContent
+            : undefined) ?? '',
         );
-        const src = navPoint.querySelector('content')?.getAttribute('src');
+        const src = findElementsByLocalName(navPoint, 'content')[0]?.getAttribute(
+          'src',
+        );
         if (label && src) {
-          const resolved = resolveZipPath(ncxDir, src);
+          const resolved = resolveZipPath(ncxDir, src).toLowerCase();
           if (!tocTitleByPath.has(resolved)) {
             tocTitleByPath.set(resolved, label);
           }
@@ -329,7 +517,7 @@ export async function parseEpubFile(
   }
 
   // Read spine chapters
-  const spineIds = Array.from(opfDoc.querySelectorAll('spine > itemref'))
+  const spineIds = findElementsByLocalName(opfDoc, 'itemref')
     .map((ref) => ref.getAttribute('idref'))
     .filter((id): id is string => Boolean(id));
 
@@ -340,11 +528,11 @@ export async function parseEpubFile(
     const item = manifest.get(idref);
     if (!item) continue;
     const chapterPath = resolveZipPath(opfDir, item.href);
-    const fileEntry = zip.file(chapterPath);
+    const fileEntry = findZipFile(zip, chapterPath);
     if (!fileEntry) continue;
 
     const rawHtml = await fileEntry.async('text');
-    const htmlDoc = parser.parseFromString(rawHtml, 'text/html');
+    const htmlDoc = parseMarkupDocument(parser, rawHtml, item.mediaType);
     const chapterDir = chapterPath.includes('/')
       ? chapterPath.slice(0, chapterPath.lastIndexOf('/'))
       : '';
@@ -361,7 +549,7 @@ export async function parseEpubFile(
 
     const firstHeading = blocks.find((b) => b.type === 'heading');
     const chapterTitle =
-      tocTitleByPath.get(chapterPath) ||
+      tocTitleByPath.get(chapterPath.toLowerCase()) ||
       (firstHeading && firstHeading.type === 'heading'
         ? firstHeading.text
         : `Section ${chapterIndex + 1}`);
@@ -553,9 +741,7 @@ export async function parsePdfFile(
   fileSize: number,
   buffer: ArrayBuffer,
 ): Promise<{ book: BookRecord; content: BookContentRecord }> {
-  const loadingTask = pdfjsLib.getDocument({
-    data: new Uint8Array(buffer.slice(0)),
-  });
+  const loadingTask = pdfjsLib.getDocument(createPdfDocumentParams(buffer));
   const pdf = await loadingTask.promise;
 
   try {
