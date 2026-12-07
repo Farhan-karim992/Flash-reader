@@ -428,13 +428,13 @@ export function BookReader({
             <span>Library</span>
           </button>
 
-          {/* Easily Accessible Bottom-Left Fullscreen Button (kept clear of bottom-right host badges) */}
+          {/* Bottom-Right Fullscreen Button */}
           <button
             type="button"
             onClick={() => void toggleFullscreen()}
             title="Enter Fullscreen (Press Esc anytime to exit)"
             style={pillStyle}
-            className={`fixed bottom-3 left-3 z-40 inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold opacity-80 shadow-lg backdrop-blur-md transition hover:opacity-100 ${pillClass}`}
+            className={`fixed bottom-3 right-3 z-40 inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold opacity-80 shadow-lg backdrop-blur-md transition hover:opacity-100 ${pillClass}`}
           >
             <Maximize2 style={{ color: ui.accentText }} className="h-3.5 w-3.5" />
             <span>Fullscreen</span>
