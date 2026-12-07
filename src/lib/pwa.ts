@@ -36,6 +36,7 @@ export function registerServiceWorker(): void {
           swIsReady = true;
           swReadyListeners.forEach((cb) => cb());
         }
+        registration.update().catch(() => {});
         registration.addEventListener('updatefound', () => {
           const installing = registration.installing;
           if (!installing) return;

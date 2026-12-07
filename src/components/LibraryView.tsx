@@ -559,14 +559,10 @@ export function LibraryView({
                 : ''
                 }`}
             >
-              <div
-                className={`mb-4 flex h-16 w-16 items-center justify-center rounded-2xl ${darkMode
-                  ? 'bg-stone-800 text-amber-400'
-                  : 'bg-[#D8DEE4] text-[#0369A1]'
-                  }`}
-              >
-                <BookOpen className="h-8 w-8" />
-              </div>
+              <BrandLogo
+                darkMode={darkMode}
+                className="mb-4 h-16 w-16 rounded-2xl shadow-md"
+              />
               <h3
                 className={`font-book-serif text-xl font-bold ${darkMode ? 'text-amber-50' : 'text-slate-900'
                   }`}
