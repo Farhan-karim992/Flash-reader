@@ -1,0 +1,69 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-serif-book: "Literata", "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, Cambria, serif;
+    --font-sans-book: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --font-mono-book: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  }
+
+  body {
+    margin: 0;
+    font-family: var(--font-sans-book);
+    background-color: #f6e6d2;
+    color: #1e293b;
+  }
+}
+
+.font-book-serif {
+  font-family: var(--font-serif-book);
+}
+
+.font-book-sans {
+  font-family: var(--font-sans-book);
+}
+
+.font-book-mono {
+  font-family: var(--font-mono-book);
+}
+
+/* Subtle archival paper texture via inline SVG noise */
+.paper-grain {
+  background-image: radial-gradient(rgba(120, 90, 50, 0.04) 1px, transparent 0),
+    radial-gradient(rgba(90, 65, 35, 0.03) 1px, transparent 0);
+  background-size: 24px 24px;
+  background-position: 0 0, 12px 12px;
+}
+
+/* 3D page flip helpers */
+.book-stage {
+  perspective: 2600px;
+  perspective-origin: 50% 50%;
+}
+
+.preserve-3d {
+  transform-style: preserve-3d;
+}
+
+.backface-hidden {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+/* Custom sleek scrollbar for drawers */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(168, 162, 158, 0.35);
+  border-radius: 9999px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(168, 162, 158, 0.6);
+}

@@ -1,0 +1,36 @@
+{
+  "name": "flash-Reader — Personal Book Library & Reader",
+  "short_name": "flash-Reader",
+  "description": "Upload your books locally and read in a full-screen 3D two-page book spread with automatic resume, bookmarks, and offline reading.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f6e6d2",
+  "theme_color": "#ea580c",
+  "categories": [
+    "books",
+    "education",
+    "utilities"
+  ],
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
