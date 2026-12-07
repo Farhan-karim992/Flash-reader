@@ -18,6 +18,7 @@ import type { BookRecord } from '../types/book';
 import { usePwaInstall } from '../lib/pwa';
 import { DARK_UI_THEME, GREY_UI_THEME } from '../lib/themes';
 import { BookCover } from './BookCover';
+import { BrandLogo } from './BrandLogo';
 
 interface LibraryViewProps {
   books: BookRecord[];
@@ -187,14 +188,11 @@ export function LibraryView({
       >
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-3.5 sm:px-8">
           <div className="flex items-center gap-3">
-            <div
-              className={`flex h-11 w-11 items-center justify-center rounded-2xl text-white shadow-md ${darkMode
-                ? 'bg-gradient-to-br from-amber-600 to-amber-800 shadow-amber-950/50'
-                : 'bg-gradient-to-br from-orange-500 to-amber-500 shadow-orange-500/25'
+            <BrandLogo
+              darkMode={darkMode}
+              className={`h-11 w-11 shrink-0 rounded-2xl shadow-md ${darkMode ? 'shadow-amber-950/50' : 'shadow-orange-500/25'
                 }`}
-            >
-              <BookOpen className="h-5 w-5" />
-            </div>
+            />
             <div>
               <div className="flex items-center gap-2">
                 <h1
