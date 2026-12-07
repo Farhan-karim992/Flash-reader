@@ -33,10 +33,8 @@ interface BookSpreadProps {
   currentPage: number; // In double mode: even left page index; in single mode: page index
   totalPages: number;
   isDoublePage: boolean;
-  isCompactHeight?: boolean;
   isMobileLayout?: boolean;
   isFullscreen?: boolean;
-  isRotated?: boolean;
   isPdf: boolean;
   slices?: BookPageSlice[];
   pdfImages?: Record<number, string>;
@@ -63,10 +61,8 @@ export const BookSpread = forwardRef<BookSpreadHandle, BookSpreadProps>(
       currentPage,
       totalPages,
       isDoublePage,
-      isCompactHeight = false,
       isMobileLayout = false,
       isFullscreen = false,
-      isRotated = false,
       isPdf,
       slices,
       pdfImages,
@@ -109,7 +105,7 @@ export const BookSpread = forwardRef<BookSpreadHandle, BookSpreadProps>(
       // Match BookPageSurface padding + running header/footer
       const vw = window.innerWidth;
       const horizPad = isMobileLayout
-        ? 28
+        ? 32
         : vw >= 768
           ? 112
           : vw >= 640
@@ -134,10 +130,8 @@ export const BookSpread = forwardRef<BookSpreadHandle, BookSpreadProps>(
   }, [
     onMeasureContentBox,
     isDoublePage,
-    isCompactHeight,
     isMobileLayout,
     isFullscreen,
-    isRotated,
   ]);
 
   const cancelAnimation = useCallback(() => {
@@ -265,10 +259,7 @@ export const BookSpread = forwardRef<BookSpreadHandle, BookSpreadProps>(
     const rect = bookRef.current?.getBoundingClientRect();
     if (!rect) return;
 
-    const localWidth = isRotated ? rect.height : rect.width;
-    const localLeft = isRotated ? rect.top : rect.left;
-    const pointerCoord = isRotated ? e.clientY : e.clientX;
-    const relX = (pointerCoord - localLeft) / Math.max(1, localWidth);
+    const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
     const direction: 'next' | 'prev' =
       isDoublePage ? (relX >= 0.5 ? 'next' : 'prev') : relX >= 0.35 ? 'next' : 'prev';
 
@@ -278,8 +269,8 @@ export const BookSpread = forwardRef<BookSpreadHandle, BookSpreadProps>(
     dragRef.current = {
       active: true,
       direction,
-      startX: pointerCoord,
-      lastX: pointerCoord,
+      startX: e.clientX,
+      lastX: e.clientX,
       moved: false,
     };
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -291,9 +282,8 @@ export const BookSpread = forwardRef<BookSpreadHandle, BookSpreadProps>(
     const rect = bookRef.current?.getBoundingClientRect();
     if (!rect) return;
 
-    const pointerCoord = isRotated ? e.clientY : e.clientX;
-    const dx = pointerCoord - drag.startX;
-    drag.lastX = pointerCoord;
+    const dx = e.clientX - drag.startX;
+    drag.lastX = e.clientX;
     if (Math.abs(dx) > 8) {
       drag.moved = true;
     }
@@ -303,8 +293,7 @@ export const BookSpread = forwardRef<BookSpreadHandle, BookSpreadProps>(
     // Clear accidental text selection during page drag
     window.getSelection()?.removeAllRanges();
 
-    const localWidth = isRotated ? rect.height : rect.width;
-    const halfWidth = isDoublePage ? localWidth * 0.5 : localWidth * 0.7;
+    const halfWidth = isDoublePage ? rect.width * 0.5 : rect.width * 0.7;
     const rawProgress =
       drag.direction === 'next' ? -dx / halfWidth : dx / halfWidth;
     const clamped = Math.max(0.02, Math.min(0.98, rawProgress));
@@ -339,10 +328,7 @@ export const BookSpread = forwardRef<BookSpreadHandle, BookSpreadProps>(
 
       const rect = bookRef.current?.getBoundingClientRect();
       if (rect) {
-        const localWidth = isRotated ? rect.height : rect.width;
-        const localLeft = isRotated ? rect.top : rect.left;
-        const pointerCoord = isRotated ? e.clientY : e.clientX;
-        const relX = (pointerCoord - localLeft) / Math.max(1, localWidth);
+        const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
         if (isDoublePage) {
           if (relX > 0.65 && canGoNext) triggerTurn('next');
           else if (relX < 0.35 && canGoPrev) triggerTurn('prev');
@@ -397,10 +383,8 @@ export const BookSpread = forwardRef<BookSpreadHandle, BookSpreadProps>(
       pdfError={pdfError}
       isPdf={isPdf}
       isBookmarked={bookmarkedPages.has(idx)}
-      isCompactHeight={isCompactHeight}
       isMobileLayout={isMobileLayout}
       isFullscreen={isFullscreen}
-      isRotated={isRotated}
       lineMark={lineMark}
       isMarkingLine={isMarkingLine}
       onPlaceLineMark={onPlaceLineMark}

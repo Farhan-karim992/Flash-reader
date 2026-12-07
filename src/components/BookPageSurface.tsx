@@ -16,10 +16,8 @@ interface BookPageSurfaceProps {
   pdfError?: string | null;
   isPdf?: boolean;
   isBookmarked?: boolean;
-  isCompactHeight?: boolean;
   isMobileLayout?: boolean;
   isFullscreen?: boolean;
-  isRotated?: boolean;
   lineMark?: ReadingLineMark;
   isMarkingLine?: boolean;
   onPlaceLineMark?: (mark: ReadingLineMark) => void;
@@ -120,7 +118,6 @@ function resolveLineMarkFromClick(
   pageIndex: number,
   clientX: number,
   clientY: number,
-  isRotated = false,
 ): ReadingLineMark | null {
   const blockEls = Array.from(
     containerEl.querySelectorAll<HTMLElement>('[data-block-char-start]'),
@@ -153,13 +150,8 @@ function resolveLineMarkFromClick(
     let bestDist = Infinity;
     for (const el of blockEls) {
       const rect = el.getBoundingClientRect();
-      const dist = isRotated
-        ? clientX > rect.right
-          ? clientX - rect.right
-          : clientX < rect.left
-            ? rect.left - clientX
-            : 0
-        : clientY < rect.top
+      const dist =
+        clientY < rect.top
           ? rect.top - clientY
           : clientY > rect.bottom
             ? clientY - rect.bottom
@@ -171,8 +163,8 @@ function resolveLineMarkFromClick(
     }
     const rect = bestBlock.getBoundingClientRect();
     const clampedX = Math.min(
-      rect.right - 4,
-      Math.max(rect.left + 4, clientX),
+      rect.right - 8,
+      Math.max(rect.left + 8, clientX),
     );
     const clampedY = Math.min(
       rect.bottom - 4,
@@ -180,11 +172,8 @@ function resolveLineMarkFromClick(
     );
     if (!tryCaret(clampedX, clampedY)) {
       matchedBlock = bestBlock;
-      const relY = isRotated
-        ? rect.width > 0
-          ? Math.max(0, Math.min(1, (rect.right - clampedX) / rect.width))
-          : 0
-        : rect.height > 0
+      const relY =
+        rect.height > 0
           ? Math.max(0, Math.min(1, (clampedY - rect.top) / rect.height))
           : 0;
       localOffset = Math.floor(
@@ -211,21 +200,19 @@ function resolveLineMarkFromClick(
   };
 }
 
-function getContainedImageBox(img: HTMLImageElement, isRotated = false) {
+function getContainedImageBox(img: HTMLImageElement) {
   const rect = img.getBoundingClientRect();
-  const localW = isRotated ? rect.height : rect.width;
-  const localH = isRotated ? rect.width : rect.height;
-  const nw = img.naturalWidth || localW;
-  const nh = img.naturalHeight || localH;
-  if (!nw || !nh || !localW || !localH) {
-    return { top: 0, left: 0, width: localW, height: localH };
+  const nw = img.naturalWidth || rect.width;
+  const nh = img.naturalHeight || rect.height;
+  if (!nw || !nh || !rect.width || !rect.height) {
+    return { top: 0, left: 0, width: rect.width, height: rect.height };
   }
-  const scale = Math.min(localW / nw, localH / nh);
+  const scale = Math.min(rect.width / nw, rect.height / nh);
   const renderedW = nw * scale;
   const renderedH = nh * scale;
   return {
-    left: (localW - renderedW) / 2,
-    top: (localH - renderedH) / 2,
+    left: (rect.width - renderedW) / 2,
+    top: (rect.height - renderedH) / 2,
     width: renderedW,
     height: renderedH,
   };
@@ -259,10 +246,8 @@ export function BookPageSurface({
   pdfError = null,
   isPdf = false,
   isBookmarked = false,
-  isCompactHeight = false,
   isMobileLayout = false,
   isFullscreen = false,
-  isRotated = false,
   lineMark,
   isMarkingLine = false,
   onPlaceLineMark,
@@ -357,17 +342,14 @@ export function BookPageSurface({
 
       const containerRect = containerEl.getBoundingClientRect();
       const lineRect = range.getClientRects()[0] ?? range.getBoundingClientRect();
-      const lineHeight = isRotated ? lineRect.width : lineRect.height;
-      if (!lineRect || lineHeight === 0) {
+      if (!lineRect || lineRect.height === 0) {
         markerEl.style.opacity = '0';
         return;
       }
 
-      const topPx = isRotated
-        ? containerRect.right - lineRect.right
-        : lineRect.top - containerRect.top;
+      const topPx = lineRect.top - containerRect.top;
       markerEl.style.top = `${topPx}px`;
-      markerEl.style.height = `${Math.max(18, lineHeight)}px`;
+      markerEl.style.height = `${Math.max(18, lineRect.height)}px`;
       markerEl.style.opacity = '1';
 
       if (reflowBadgeRef.current) {
@@ -387,8 +369,6 @@ export function BookPageSurface({
     return () => observer.disconnect();
   }, [
     hasReflowLineMark,
-    isRotated,
-    isCompactHeight,
     isMobileLayout,
     isFullscreen,
     lineMark,
@@ -414,18 +394,13 @@ export function BookPageSurface({
     }
 
     const updatePosition = () => {
-      const box = getContainedImageBox(imgEl, isRotated);
+      const box = getContainedImageBox(imgEl);
       const imgRect = imgEl.getBoundingClientRect();
       const containerRect = containerEl.getBoundingClientRect();
-      const imgOffsetTop = isRotated
-        ? containerRect.right - imgRect.right
-        : imgRect.top - containerRect.top;
-      const imgOffsetLeft = isRotated
-        ? imgRect.top - containerRect.top
-        : imgRect.left - containerRect.left;
-      const y = imgOffsetTop + box.top + lineMark.yRatio! * box.height;
+      const y =
+        imgRect.top - containerRect.top + box.top + lineMark.yRatio! * box.height;
       markerEl.style.top = `${y}px`;
-      markerEl.style.left = `${imgOffsetLeft + box.left}px`;
+      markerEl.style.left = `${imgRect.left - containerRect.left + box.left}px`;
       markerEl.style.width = `${box.width}px`;
       markerEl.style.opacity = '1';
 
@@ -442,7 +417,7 @@ export function BookPageSurface({
     const observer = new ResizeObserver(updatePosition);
     observer.observe(containerEl);
     return () => observer.disconnect();
-  }, [hasPdfLineMark, isRotated, lineMark, pdfImageUrl]);
+  }, [hasPdfLineMark, lineMark, pdfImageUrl]);
 
   const handlePlaceReflowMark = (clientX: number, clientY: number) => {
     if (!bodyRef.current || !onPlaceLineMark) return;
@@ -451,7 +426,6 @@ export function BookPageSurface({
       pageIndex,
       clientX,
       clientY,
-      isRotated,
     );
     if (mark) {
       setHoverGuideY(null);
@@ -460,15 +434,13 @@ export function BookPageSurface({
   };
 
   const handlePlacePdfMark = (clientX: number, clientY: number) => {
+    void clientX;
     const imgEl = pdfImgRef.current;
     if (!imgEl || !onPlaceLineMark) return;
     const imgRect = imgEl.getBoundingClientRect();
-    const box = getContainedImageBox(imgEl, isRotated);
+    const box = getContainedImageBox(imgEl);
     if (box.height <= 0) return;
-    const localYFromImgTop = isRotated
-      ? imgRect.right - clientX
-      : clientY - imgRect.top;
-    const relY = (localYFromImgTop - box.top) / box.height;
+    const relY = (clientY - (imgRect.top + box.top)) / box.height;
     const clampedY = Math.max(0.02, Math.min(0.98, relY));
     setHoverGuideY(null);
     onPlaceLineMark({
@@ -520,7 +492,7 @@ export function BookPageSurface({
             ? 'p-1'
             : 'px-1.5 py-1.5 sm:px-4 sm:py-3'
           : isMobileLayout
-            ? `px-3.5 ${isFullscreen ? 'pt-2.5 pb-1.5' : 'pt-9 pb-2'}`
+            ? `px-4 ${isFullscreen ? 'pt-2.5 pb-1.5' : 'pt-9 pb-2'}`
             : 'px-5 py-4 sm:px-12 sm:py-6 md:px-14'
       }`}
     >
@@ -545,9 +517,7 @@ export function BookPageSurface({
       {!isPdf && !isMobileLayout && (
         <div
           style={{ color: palette.mutedText }}
-          className={`flex shrink-0 items-center justify-between tracking-wider uppercase select-none ${
-            isCompactHeight ? 'mb-1 text-[10px]' : 'mb-3 text-xs'
-          }`}
+          className="mb-3 flex shrink-0 items-center justify-between text-xs tracking-wider uppercase select-none"
         >
           <span className="max-w-[75%] truncate">
             {side === 'left'
@@ -566,9 +536,7 @@ export function BookPageSurface({
             onPointerMove={(e) => {
               if (!isMarkingLine || !pdfContainerRef.current) return;
               const rect = pdfContainerRef.current.getBoundingClientRect();
-              setHoverGuideY(
-                isRotated ? rect.right - e.clientX : e.clientY - rect.top,
-              );
+              setHoverGuideY(e.clientY - rect.top);
             }}
             onPointerLeave={() => setHoverGuideY(null)}
             onClick={(e) => {
@@ -661,9 +629,7 @@ export function BookPageSurface({
             onPointerMove={(e) => {
               if (!isMarkingLine || !bodyRef.current) return;
               const rect = bodyRef.current.getBoundingClientRect();
-              setHoverGuideY(
-                isRotated ? rect.right - e.clientX : e.clientY - rect.top,
-              );
+              setHoverGuideY(e.clientY - rect.top);
             }}
             onPointerLeave={() => setHoverGuideY(null)}
             onClick={(e) => {
@@ -813,7 +779,7 @@ export function BookPageSurface({
                   style={{
                     marginBottom: `${Math.round(settings.fontSize * 0.72)}px`,
                   }}
-                  className={`relative z-10 text-justify hyphens-auto ${
+                  className={`relative z-10 text-left sm:text-justify sm:hyphens-auto ${
                     block.isFirstInChapter
                       ? 'first-letter:float-left first-letter:mr-2 first-letter:text-[2.6em] first-letter:leading-[0.88] first-letter:font-semibold'
                       : ''
