@@ -187,7 +187,7 @@ export function App() {
     return (
       <div
         style={{ background: appTheme.canvasBg }}
-        className={`flex min-h-screen flex-col items-center justify-center gap-3 ${
+        className={`flex min-h-dvh flex-col items-center justify-center gap-3 ${
           settings.darkMode ? 'text-stone-300' : 'text-slate-700'
         }`}
       >
@@ -245,7 +245,7 @@ export function App() {
                   borderColor: appTheme.borderColor,
                 }
           }
-          className={`fixed right-5 bottom-5 z-50 flex items-center gap-4 rounded-2xl border px-4 py-3 text-sm shadow-2xl backdrop-blur-md ${
+          className={`fixed right-3 bottom-3 left-3 z-50 flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm shadow-2xl backdrop-blur-md sm:right-5 sm:bottom-5 sm:left-auto sm:gap-4 ${
             settings.darkMode
               ? 'border-amber-500/30 bg-stone-900/95 text-stone-100'
               : 'text-slate-900'

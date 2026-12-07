@@ -6,8 +6,10 @@ import {
   ChevronRight,
   List,
   Maximize2,
+  Minimize2,
   Moon,
   PenLine,
+  RotateCw,
   SlidersHorizontal,
   Sun,
   Volume2,
@@ -52,13 +54,16 @@ export function BookReader({
   onBookUpdated,
   onBackToLibrary,
 }: BookReaderProps) {
-  const [viewportWidth, setViewportWidth] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth : 1280,
+  const [viewportSize, setViewportSize] = useState(() =>
+    typeof window !== 'undefined'
+      ? { width: window.innerWidth, height: window.innerHeight }
+      : { width: 1280, height: 800 },
   );
   const [contentBox, setContentBox] = useState({ width: 420, height: 540 });
   const [drawerOpen, setDrawerOpen] = useState<'toc' | 'bookmarks' | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isRotated, setIsRotated] = useState(false);
   const [isMarkingLine, setIsMarkingLine] = useState(false);
 
   // PDF session state
@@ -69,19 +74,35 @@ export function BookReader({
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [pdfPageCount, setPdfPageCount] = useState(book.totalPages);
 
-  // Responsive double vs single page spread
+  // Responsive viewport tracking & physical orientation sync
   useEffect(() => {
-    const onResize = () => setViewportWidth(window.innerWidth);
+    const onResize = () => {
+      const width = window.innerWidth;
+      const height = window.innerHeight;
+      setViewportSize({ width, height });
+      if (width > height) {
+        setIsRotated(false);
+      }
+    };
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+    };
   }, []);
+
+  const effectiveWidth = isRotated ? viewportSize.height : viewportSize.width;
+  const effectiveHeight = isRotated ? viewportSize.width : viewportSize.height;
+  const isCompactHeight = effectiveHeight <= 540;
+  const isMobileLayout = effectiveWidth < 640 || isCompactHeight;
 
   const isDoublePage =
     settings.spreadMode === 'double'
       ? true
       : settings.spreadMode === 'single'
         ? false
-        : viewportWidth >= 860;
+        : effectiveWidth >= 860 && effectiveHeight >= 540;
 
   // Paginate reflowable chapters (EPUB / TXT / MD)
   const pagination = useMemo(() => {
@@ -367,6 +388,42 @@ export function BookReader({
     return Math.max(0, Math.min(book.lineMark.pageIndex, Math.max(0, totalPages - 1)));
   }, [book.format, book.lineMark, pagination, totalPages]);
 
+  const toggleRotate = async () => {
+    setMenuOpen(false);
+    const orientationApi = (
+      screen as Screen & {
+        orientation?: ScreenOrientation & {
+          lock?: (orientation: 'landscape' | 'portrait') => Promise<void>;
+          unlock?: () => void;
+        };
+      }
+    ).orientation;
+
+    if (isRotated) {
+      setIsRotated(false);
+      try {
+        orientationApi?.unlock?.();
+      } catch {
+        // Ignore unlock errors
+      }
+      return;
+    }
+
+    const currentlyLandscape = viewportSize.width > viewportSize.height;
+    if (orientationApi && typeof orientationApi.lock === 'function') {
+      try {
+        await orientationApi.lock(
+          currentlyLandscape ? 'portrait' : 'landscape',
+        );
+        return;
+      } catch {
+        // Native orientation lock unsupported or requires fullscreen — fall back to 90deg stage rotation
+      }
+    }
+
+    setIsRotated(true);
+  };
+
   useEffect(() => {
     if (!isMarkingLine) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -389,7 +446,7 @@ export function BookReader({
       };
 
       const activeFs = doc.fullscreenElement ?? doc.webkitFullscreenElement;
-      if (!activeFs) {
+      if (!activeFs && !isFullscreen) {
         setMenuOpen(false);
         setDrawerOpen(null);
         if (el.requestFullscreen) {
@@ -399,15 +456,20 @@ export function BookReader({
         }
         setIsFullscreen(true);
       } else {
-        if (doc.exitFullscreen) {
-          await doc.exitFullscreen();
-        } else if (doc.webkitExitFullscreen) {
-          await doc.webkitExitFullscreen();
+        if (activeFs) {
+          if (doc.exitFullscreen) {
+            await doc.exitFullscreen();
+          } else if (doc.webkitExitFullscreen) {
+            await doc.webkitExitFullscreen();
+          }
         }
         setIsFullscreen(false);
       }
     } catch {
-      // Fullscreen unsupported or denied
+      // Fallback to distraction-free reading mode on browsers without Fullscreen API (e.g. iOS Safari)
+      setMenuOpen(false);
+      setDrawerOpen(null);
+      setIsFullscreen((prev) => !prev);
     }
   };
 
@@ -462,81 +524,159 @@ export function BookReader({
           ? undefined
           : { background: ui.deskBg }
       }
-      className={`relative h-screen w-screen overflow-hidden ${
-        useDarkSurface ? 'bg-[#14100d] text-stone-100' : 'text-slate-900'
-      }`}
+      className={
+        isRotated
+          ? `safe-stage-rotated fixed top-1/2 left-1/2 h-[100vw] w-[100dvh] -translate-x-1/2 -translate-y-1/2 rotate-90 overflow-hidden ${
+              useDarkSurface ? 'bg-[#14100d] text-stone-100' : 'text-slate-900'
+            }`
+          : `safe-stage relative h-dvh w-screen overflow-hidden ${
+              useDarkSurface ? 'bg-[#14100d] text-stone-100' : 'text-slate-900'
+            }`
+      }
     >
-      {/* Full-Screen Book Stage (100% of viewport) */}
-      <main className="h-full w-full overflow-hidden">
-        <BookSpread
-          ref={spreadRef}
-          bookTitle={book.title}
-          coverAccent={book.coverAccent}
-          currentPage={currentPage}
-          totalPages={totalPages}
-          isDoublePage={isDoublePage}
-          isPdf={book.format === 'pdf'}
-          slices={pagination?.pages}
-          pdfImages={pdfImages}
-          pdfError={pdfError}
-          bookmarkedPages={bookmarkedPages}
-          lineMark={book.lineMark}
-          isMarkingLine={isMarkingLine}
-          onPlaceLineMark={(mark) => void handlePlaceLineMark(mark)}
-          onClearLineMark={() => void handleClearLineMark()}
-          settings={settings}
-          onPageChange={handlePageChange}
-          onMeasureContentBox={handleMeasureContentBox}
-        />
-      </main>
+      <div className="relative h-full w-full overflow-hidden">
+        {/* Full-Screen Book Stage (100% of safe viewport) */}
+        <main className="h-full w-full overflow-hidden">
+          <BookSpread
+            ref={spreadRef}
+            bookTitle={book.title}
+            coverAccent={book.coverAccent}
+            currentPage={currentPage}
+            totalPages={totalPages}
+            isDoublePage={isDoublePage}
+            isCompactHeight={isCompactHeight}
+            isMobileLayout={isMobileLayout}
+            isFullscreen={isFullscreen}
+            isRotated={isRotated}
+            isPdf={book.format === 'pdf'}
+            slices={pagination?.pages}
+            pdfImages={pdfImages}
+            pdfError={pdfError}
+            bookmarkedPages={bookmarkedPages}
+            lineMark={book.lineMark}
+            isMarkingLine={isMarkingLine}
+            onPlaceLineMark={(mark) => void handlePlaceLineMark(mark)}
+            onClearLineMark={() => void handleClearLineMark()}
+            settings={settings}
+            onPageChange={handlePageChange}
+            onMeasureContentBox={handleMeasureContentBox}
+          />
+        </main>
 
-      {/* Floating controls hidden completely in Fullscreen for distraction-free reading */}
-      {!isFullscreen && (
-        <>
-          {/* Subtle Floating Top-Left Back Pill */}
-          <button
-            type="button"
-            onClick={onBackToLibrary}
-            title="Back to Library"
-            style={pillStyle}
-            className={`fixed top-3 left-3 z-40 inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold opacity-70 shadow-lg backdrop-blur-md transition hover:opacity-100 ${pillClass}`}
-          >
-            <ArrowLeft style={{ color: ui.accentText }} className="h-3.5 w-3.5" />
-            <span>Library</span>
-          </button>
-
-          {/* Bottom-Right Fullscreen Button */}
-          <button
-            type="button"
-            onClick={() => void toggleFullscreen()}
-            title="Enter Fullscreen (Press Esc anytime to exit)"
-            style={pillStyle}
-            className={`fixed bottom-3 right-3 z-40 inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold opacity-80 shadow-lg backdrop-blur-md transition hover:opacity-100 ${pillClass}`}
-          >
-            <Maximize2 style={{ color: ui.accentText }} className="h-3.5 w-3.5" />
-            <span>Fullscreen</span>
-          </button>
-
-          {/* Top-center prompt when choosing a reading line */}
-          {isMarkingLine && (
-            <div
+        {/* Subtle Exit Fullscreen & Rotate pills for touch devices without Esc */}
+        {isFullscreen && (
+          <div className="absolute right-2.5 bottom-2.5 z-40 flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void toggleRotate()}
+              title={isRotated ? 'Return to portrait' : 'Rotate screen'}
               style={pillStyle}
-              className={`fixed top-3 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2.5 rounded-full border px-4 py-1.5 text-xs font-semibold shadow-lg backdrop-blur-md ${pillClass}`}
+              className={`inline-flex cursor-pointer items-center gap-1 rounded-full border p-2 text-xs font-semibold opacity-35 shadow-lg backdrop-blur-md transition hover:opacity-100 active:opacity-100 lg:hidden ${pillClass}`}
             >
-              <span className="h-2 w-2 animate-pulse rounded-full bg-amber-500" />
-              <span>Click any line to mark where you left off</span>
+              <RotateCw style={{ color: ui.accentText }} className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void toggleFullscreen()}
+              title="Exit Fullscreen"
+              style={pillStyle}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold opacity-35 shadow-lg backdrop-blur-md transition hover:opacity-100 active:opacity-100 ${pillClass}`}
+            >
+              <Minimize2 style={{ color: ui.accentText }} className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Exit</span>
+            </button>
+          </div>
+        )}
+
+        {/* Floating controls hidden completely in Fullscreen for distraction-free reading */}
+        {!isFullscreen && (
+          <>
+            {/* Subtle Floating Top-Left Back Pill */}
+            <button
+              type="button"
+              onClick={onBackToLibrary}
+              title="Back to Library"
+              style={pillStyle}
+              className={`absolute z-40 inline-flex cursor-pointer items-center gap-1 rounded-full border font-semibold opacity-70 shadow-md backdrop-blur-md transition hover:opacity-100 ${
+                isMobileLayout
+                  ? 'top-1.5 left-2 px-2.5 py-1 text-[11px]'
+                  : 'top-3 left-3 gap-1.5 px-3 py-1.5 text-xs shadow-lg'
+              } ${pillClass}`}
+            >
+              <ArrowLeft style={{ color: ui.accentText }} className="h-3.5 w-3.5" />
+              <span>Library</span>
+            </button>
+
+            {/* Bottom-Right Rotate + Fullscreen Controls */}
+            <div
+              className={`absolute z-40 flex items-center gap-1.5 ${
+                isMobileLayout ? 'right-2 bottom-1.5' : 'right-3 bottom-3'
+              }`}
+            >
               <button
                 type="button"
-                onClick={() => setIsMarkingLine(false)}
-                className="cursor-pointer rounded-full px-2 py-0.5 text-[11px] opacity-75 hover:bg-black/10 hover:opacity-100"
+                onClick={() => void toggleRotate()}
+                title={isRotated ? 'Rotate back' : 'Rotate reading view'}
+                style={isRotated ? undefined : pillStyle}
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border font-semibold shadow-md backdrop-blur-md transition lg:hidden ${
+                  isMobileLayout ? 'p-1.5 text-[11px]' : 'px-2.5 py-1.5 text-xs'
+                } ${
+                  isRotated
+                    ? 'border-amber-400 bg-amber-500 text-stone-950 opacity-95'
+                    : `${pillClass} opacity-70 hover:opacity-100`
+                }`}
               >
-                Cancel
+                <RotateCw
+                  style={isRotated ? undefined : { color: ui.accentText }}
+                  className="h-3.5 w-3.5"
+                />
+                {!isMobileLayout && (
+                  <span>{isRotated ? 'Portrait' : 'Rotate'}</span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void toggleFullscreen()}
+                title="Enter Fullscreen (Press Esc anytime to exit)"
+                style={pillStyle}
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border font-semibold opacity-70 shadow-md backdrop-blur-md transition hover:opacity-100 ${
+                  isMobileLayout
+                    ? 'p-1.5 text-[11px]'
+                    : 'px-3.5 py-1.5 text-xs shadow-lg'
+                } ${pillClass}`}
+              >
+                <Maximize2 style={{ color: ui.accentText }} className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Fullscreen</span>
               </button>
             </div>
-          )}
 
-          {/* Subtle Floating Top-Right Reader Menu Pill */}
-          <div className="fixed top-3 right-3 z-40 flex items-center gap-1.5">
+            {/* Top-center prompt when choosing a reading line */}
+            {isMarkingLine && (
+              <div
+                style={pillStyle}
+                className={`absolute left-1/2 z-40 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold shadow-lg backdrop-blur-md sm:top-3 ${
+                  isCompactHeight ? 'top-1.5' : 'top-11'
+                } ${pillClass}`}
+              >
+                <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-amber-500" />
+                <span className="truncate">Tap any line to mark your spot</span>
+                <button
+                  type="button"
+                  onClick={() => setIsMarkingLine(false)}
+                  className="shrink-0 cursor-pointer rounded-full px-2 py-0.5 text-[11px] opacity-75 hover:bg-black/10 hover:opacity-100"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+
+            {/* Subtle Floating Top-Right Reader Menu Pill */}
+            <div
+              className={`absolute z-40 flex items-center gap-1.5 ${
+                isMobileLayout ? 'top-1.5 right-2' : 'top-3 right-3'
+              }`}
+            >
             {book.lineMark &&
               lineMarkPage !== null &&
               lineMarkPage !== currentPage &&
@@ -564,7 +704,9 @@ export function BookReader({
               }
               onClick={() => setIsMarkingLine((prev) => !prev)}
               style={isMarkingLine ? undefined : pillStyle}
-              className={`relative cursor-pointer rounded-full border p-2 shadow-lg backdrop-blur-md transition ${
+              className={`relative cursor-pointer rounded-full border shadow-md backdrop-blur-md transition ${
+                isMobileLayout ? 'p-1.5' : 'p-2 shadow-lg'
+              } ${
                 isMarkingLine
                   ? 'border-amber-400 bg-amber-500 text-stone-950 opacity-100'
                   : `${pillClass} opacity-70 hover:opacity-100`
@@ -581,7 +723,9 @@ export function BookReader({
               title={isSpreadBookmarked ? 'Remove bookmark' : 'Bookmark this page'}
               onClick={handleToggleBookmark}
               style={isSpreadBookmarked ? undefined : pillStyle}
-              className={`cursor-pointer rounded-full border p-2 shadow-lg backdrop-blur-md transition ${
+              className={`cursor-pointer rounded-full border shadow-md backdrop-blur-md transition ${
+                isMobileLayout ? 'p-1.5' : 'p-2 shadow-lg'
+              } ${
                 isSpreadBookmarked
                   ? 'border-rose-400 bg-rose-500 text-white opacity-95'
                   : `${pillClass} opacity-70 hover:opacity-100`
@@ -598,7 +742,11 @@ export function BookReader({
               title="Reader controls, contents & typography"
               onClick={() => setMenuOpen((prev) => !prev)}
               style={pillStyle}
-              className={`inline-flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold shadow-lg backdrop-blur-md transition ${pillClass} ${
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border font-semibold shadow-md backdrop-blur-md transition ${
+                isMobileLayout
+                  ? 'px-2.5 py-1 text-[11px]'
+                  : 'gap-2 px-3 py-1.5 text-xs shadow-lg'
+              } ${pillClass} ${
                 menuOpen ? 'opacity-100 ring-2 ring-slate-900/30' : 'opacity-70 hover:opacity-100'
               }`}
             >
@@ -627,7 +775,11 @@ export function BookReader({
                   borderColor: ui.borderColor,
                 }
           }
-          className={`fixed top-14 right-3 z-50 w-80 max-w-[calc(100vw-1.5rem)] rounded-2xl border p-4 text-sm shadow-2xl backdrop-blur-lg ${
+          className={`custom-scrollbar absolute right-3 z-50 w-80 max-w-[calc(100%-1.5rem)] overflow-y-auto rounded-2xl border p-4 text-sm shadow-2xl backdrop-blur-lg ${
+            isCompactHeight
+              ? 'top-11 max-h-[calc(100%-3.5rem)]'
+              : 'top-14 max-h-[calc(100%-4.5rem)]'
+          } ${
             darkUi
               ? 'border-stone-700/80 bg-stone-900/95 text-stone-100'
               : 'text-slate-900'
@@ -936,7 +1088,7 @@ export function BookReader({
                       onClick={() =>
                         onUpdateSettings({
                           ...settings,
-                          fontSize: Math.max(14, settings.fontSize - 1),
+                          fontSize: Math.max(13, settings.fontSize - 1),
                         })
                       }
                       className={`cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-semibold ${
@@ -1004,8 +1156,8 @@ export function BookReader({
               </div>
             </div>
 
-            {/* Dark Mode, Sound & Fullscreen */}
-            <div className="grid grid-cols-3 gap-2">
+            {/* Dark Mode, Sound, Rotate & Fullscreen */}
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               <button
                 type="button"
                 onClick={() =>
@@ -1052,6 +1204,24 @@ export function BookReader({
 
               <button
                 type="button"
+                onClick={() => void toggleRotate()}
+                className={`flex cursor-pointer items-center justify-between rounded-xl border px-2.5 py-2 text-xs font-semibold ${
+                  isRotated
+                    ? 'border-amber-500 bg-amber-500/20 text-amber-300'
+                    : darkUi
+                      ? 'border-stone-700/80 bg-stone-800/60 text-stone-200 hover:bg-stone-800'
+                      : 'border-slate-300 bg-white/60 text-slate-800 hover:bg-white'
+                }`}
+              >
+                <span>Rotate</span>
+                <RotateCw
+                  style={isRotated ? undefined : { color: ui.accentText }}
+                  className="h-3.5 w-3.5"
+                />
+              </button>
+
+              <button
+                type="button"
                 onClick={() => void toggleFullscreen()}
                 className={`flex cursor-pointer items-center justify-between rounded-xl border px-2.5 py-2 text-xs font-semibold ${
                   darkUi
@@ -1081,7 +1251,7 @@ export function BookReader({
                   borderColor: ui.borderColor,
                 }
           }
-          className={`fixed inset-y-0 right-0 z-50 flex w-80 max-w-full flex-col border-l shadow-2xl backdrop-blur-lg ${
+          className={`absolute inset-y-0 right-0 z-50 flex w-80 max-w-full flex-col border-l shadow-2xl backdrop-blur-lg ${
             darkUi
               ? 'border-stone-700/80 bg-stone-900/95 text-stone-100'
               : 'text-slate-900'
@@ -1243,6 +1413,7 @@ export function BookReader({
       )}
 
       {/* No footer bar — full-screen reading */}
+      </div>
     </div>
   );
 }

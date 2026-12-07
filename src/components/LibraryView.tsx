@@ -112,7 +112,7 @@ export function LibraryView({
   return (
     <div
       style={{ background: theme.canvasBg }}
-      className={`relative min-h-screen overflow-x-hidden ${darkMode ? 'text-stone-100' : 'text-slate-900'
+      className={`relative min-h-dvh overflow-x-hidden ${darkMode ? 'text-stone-100' : 'text-slate-900'
         }`}
       onDragOver={(e) => {
         e.preventDefault();
@@ -186,7 +186,7 @@ export function LibraryView({
         }}
         className="sticky top-0 z-30 border-b backdrop-blur-md"
       >
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-3.5 sm:px-8">
+        <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-8 sm:py-3.5">
           <div className="flex items-center gap-3">
             <BrandLogo
               darkMode={darkMode}
@@ -222,8 +222,8 @@ export function LibraryView({
             </div>
           </div>
 
-          <div className="flex flex-1 flex-wrap items-center justify-end gap-2.5 sm:max-w-xl">
-            <div className="relative min-w-[160px] flex-1">
+          <div className="flex w-full items-center justify-end gap-2 sm:w-auto sm:max-w-xl sm:flex-1 sm:gap-2.5">
+            <div className="relative min-w-0 flex-1">
               <Search
                 className={`pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 ${darkMode ? 'text-stone-500' : 'text-slate-500'
                   }`}
@@ -330,10 +330,11 @@ export function LibraryView({
               disabled={isImporting}
               onClick={() => fileInputRef.current?.click()}
               style={{ backgroundColor: theme.accentBg }}
-              className="inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold text-white shadow-md transition hover:opacity-90 disabled:opacity-60"
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold text-white shadow-md transition hover:opacity-90 disabled:opacity-60 sm:gap-2 sm:px-4"
             >
               <Upload className="h-4 w-4" />
-              <span>{isImporting ? 'Importing...' : 'Upload Book'}</span>
+              <span className="hidden sm:inline">{isImporting ? 'Importing...' : 'Upload Book'}</span>
+              <span className="sm:hidden">{isImporting ? '...' : 'Upload'}</span>
             </button>
           </div>
         </div>
@@ -398,7 +399,7 @@ export function LibraryView({
               }}
               className="relative overflow-hidden rounded-3xl border p-6 shadow-2xl sm:p-8"
             >
-              <div className="flex flex-col items-start gap-6 sm:flex-row sm:items-center">
+              <div className="flex flex-col items-center gap-5 sm:flex-row sm:items-center sm:gap-6">
                 <button
                   type="button"
                   onClick={() => onOpenBook(recentBook.id)}
@@ -407,7 +408,7 @@ export function LibraryView({
                   <BookCover book={recentBook} size="lg" />
                 </button>
 
-                <div className="flex-1 space-y-3">
+                <div className="w-full flex-1 space-y-3">
                   <div
                     style={
                       darkMode
@@ -478,7 +479,7 @@ export function LibraryView({
                     <button
                       type="button"
                       onClick={() => onOpenBook(recentBook.id)}
-                      className={`inline-flex cursor-pointer items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold shadow-md transition ${darkMode
+                      className={`inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold shadow-md transition sm:w-auto ${darkMode
                         ? 'bg-amber-500 text-stone-950 hover:bg-amber-400'
                         : 'bg-gradient-to-r from-orange-500 to-amber-500 text-white hover:from-orange-600 hover:to-amber-600'
                         }`}
@@ -608,7 +609,7 @@ export function LibraryView({
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+            <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 sm:gap-5 md:grid-cols-4 lg:grid-cols-5">
               {filteredBooks.map((book) => {
                 const pct = progressPercentage(book);
                 const isConfirmingDelete = confirmDeleteId === book.id;
@@ -713,7 +714,7 @@ export function LibraryView({
                               type="button"
                               title="Remove from library"
                               onClick={() => setConfirmDeleteId(book.id)}
-                              className={`cursor-pointer rounded p-1 opacity-75 transition group-hover:opacity-100 ${darkMode
+                              className={`cursor-pointer rounded-lg p-1.5 opacity-80 transition group-hover:opacity-100 ${darkMode
                                 ? 'text-stone-500 hover:bg-stone-800 hover:text-red-400'
                                 : 'text-slate-500 hover:bg-rose-600/15 hover:text-rose-700'
                                 }`}

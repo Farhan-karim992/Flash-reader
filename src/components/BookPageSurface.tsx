@@ -16,6 +16,10 @@ interface BookPageSurfaceProps {
   pdfError?: string | null;
   isPdf?: boolean;
   isBookmarked?: boolean;
+  isCompactHeight?: boolean;
+  isMobileLayout?: boolean;
+  isFullscreen?: boolean;
+  isRotated?: boolean;
   lineMark?: ReadingLineMark;
   isMarkingLine?: boolean;
   onPlaceLineMark?: (mark: ReadingLineMark) => void;
@@ -116,6 +120,7 @@ function resolveLineMarkFromClick(
   pageIndex: number,
   clientX: number,
   clientY: number,
+  isRotated = false,
 ): ReadingLineMark | null {
   const blockEls = Array.from(
     containerEl.querySelectorAll<HTMLElement>('[data-block-char-start]'),
@@ -148,8 +153,13 @@ function resolveLineMarkFromClick(
     let bestDist = Infinity;
     for (const el of blockEls) {
       const rect = el.getBoundingClientRect();
-      const dist =
-        clientY < rect.top
+      const dist = isRotated
+        ? clientX > rect.right
+          ? clientX - rect.right
+          : clientX < rect.left
+            ? rect.left - clientX
+            : 0
+        : clientY < rect.top
           ? rect.top - clientY
           : clientY > rect.bottom
             ? clientY - rect.bottom
@@ -161,8 +171,8 @@ function resolveLineMarkFromClick(
     }
     const rect = bestBlock.getBoundingClientRect();
     const clampedX = Math.min(
-      rect.right - 8,
-      Math.max(rect.left + 8, clientX),
+      rect.right - 4,
+      Math.max(rect.left + 4, clientX),
     );
     const clampedY = Math.min(
       rect.bottom - 4,
@@ -170,8 +180,11 @@ function resolveLineMarkFromClick(
     );
     if (!tryCaret(clampedX, clampedY)) {
       matchedBlock = bestBlock;
-      const relY =
-        rect.height > 0
+      const relY = isRotated
+        ? rect.width > 0
+          ? Math.max(0, Math.min(1, (rect.right - clampedX) / rect.width))
+          : 0
+        : rect.height > 0
           ? Math.max(0, Math.min(1, (clampedY - rect.top) / rect.height))
           : 0;
       localOffset = Math.floor(
@@ -198,19 +211,21 @@ function resolveLineMarkFromClick(
   };
 }
 
-function getContainedImageBox(img: HTMLImageElement) {
+function getContainedImageBox(img: HTMLImageElement, isRotated = false) {
   const rect = img.getBoundingClientRect();
-  const nw = img.naturalWidth || rect.width;
-  const nh = img.naturalHeight || rect.height;
-  if (!nw || !nh || !rect.width || !rect.height) {
-    return { top: 0, left: 0, width: rect.width, height: rect.height };
+  const localW = isRotated ? rect.height : rect.width;
+  const localH = isRotated ? rect.width : rect.height;
+  const nw = img.naturalWidth || localW;
+  const nh = img.naturalHeight || localH;
+  if (!nw || !nh || !localW || !localH) {
+    return { top: 0, left: 0, width: localW, height: localH };
   }
-  const scale = Math.min(rect.width / nw, rect.height / nh);
+  const scale = Math.min(localW / nw, localH / nh);
   const renderedW = nw * scale;
   const renderedH = nh * scale;
   return {
-    left: (rect.width - renderedW) / 2,
-    top: (rect.height - renderedH) / 2,
+    left: (localW - renderedW) / 2,
+    top: (localH - renderedH) / 2,
     width: renderedW,
     height: renderedH,
   };
@@ -244,6 +259,10 @@ export function BookPageSurface({
   pdfError = null,
   isPdf = false,
   isBookmarked = false,
+  isCompactHeight = false,
+  isMobileLayout = false,
+  isFullscreen = false,
+  isRotated = false,
   lineMark,
   isMarkingLine = false,
   onPlaceLineMark,
@@ -255,7 +274,9 @@ export function BookPageSurface({
   const pdfContainerRef = useRef<HTMLDivElement>(null);
   const pdfImgRef = useRef<HTMLImageElement>(null);
   const reflowMarkerRef = useRef<HTMLDivElement>(null);
+  const reflowBadgeRef = useRef<HTMLDivElement>(null);
   const pdfMarkerRef = useRef<HTMLDivElement>(null);
+  const pdfBadgeRef = useRef<HTMLDivElement>(null);
   const [hoverGuideY, setHoverGuideY] = useState<number | null>(null);
 
   const palette = THEME_PALETTES[settings.theme];
@@ -336,14 +357,28 @@ export function BookPageSurface({
 
       const containerRect = containerEl.getBoundingClientRect();
       const lineRect = range.getClientRects()[0] ?? range.getBoundingClientRect();
-      if (!lineRect || lineRect.height === 0) {
+      const lineHeight = isRotated ? lineRect.width : lineRect.height;
+      if (!lineRect || lineHeight === 0) {
         markerEl.style.opacity = '0';
         return;
       }
 
-      markerEl.style.top = `${lineRect.top - containerRect.top}px`;
-      markerEl.style.height = `${Math.max(18, lineRect.height)}px`;
+      const topPx = isRotated
+        ? containerRect.right - lineRect.right
+        : lineRect.top - containerRect.top;
+      markerEl.style.top = `${topPx}px`;
+      markerEl.style.height = `${Math.max(18, lineHeight)}px`;
       markerEl.style.opacity = '1';
+
+      if (reflowBadgeRef.current) {
+        if (topPx < 22) {
+          reflowBadgeRef.current.style.top = '100%';
+          reflowBadgeRef.current.style.marginTop = '4px';
+        } else {
+          reflowBadgeRef.current.style.top = '-18px';
+          reflowBadgeRef.current.style.marginTop = '0px';
+        }
+      }
     };
 
     updatePosition();
@@ -352,6 +387,10 @@ export function BookPageSurface({
     return () => observer.disconnect();
   }, [
     hasReflowLineMark,
+    isRotated,
+    isCompactHeight,
+    isMobileLayout,
+    isFullscreen,
     lineMark,
     slice,
     settings.fontSize,
@@ -375,22 +414,35 @@ export function BookPageSurface({
     }
 
     const updatePosition = () => {
-      const box = getContainedImageBox(imgEl);
+      const box = getContainedImageBox(imgEl, isRotated);
       const imgRect = imgEl.getBoundingClientRect();
       const containerRect = containerEl.getBoundingClientRect();
-      const y =
-        imgRect.top - containerRect.top + box.top + lineMark.yRatio! * box.height;
+      const imgOffsetTop = isRotated
+        ? containerRect.right - imgRect.right
+        : imgRect.top - containerRect.top;
+      const imgOffsetLeft = isRotated
+        ? imgRect.top - containerRect.top
+        : imgRect.left - containerRect.left;
+      const y = imgOffsetTop + box.top + lineMark.yRatio! * box.height;
       markerEl.style.top = `${y}px`;
-      markerEl.style.left = `${imgRect.left - containerRect.left + box.left}px`;
+      markerEl.style.left = `${imgOffsetLeft + box.left}px`;
       markerEl.style.width = `${box.width}px`;
       markerEl.style.opacity = '1';
+
+      if (pdfBadgeRef.current) {
+        if (y < 24) {
+          pdfBadgeRef.current.style.top = '6px';
+        } else {
+          pdfBadgeRef.current.style.top = '-22px';
+        }
+      }
     };
 
     updatePosition();
     const observer = new ResizeObserver(updatePosition);
     observer.observe(containerEl);
     return () => observer.disconnect();
-  }, [hasPdfLineMark, lineMark, pdfImageUrl]);
+  }, [hasPdfLineMark, isRotated, lineMark, pdfImageUrl]);
 
   const handlePlaceReflowMark = (clientX: number, clientY: number) => {
     if (!bodyRef.current || !onPlaceLineMark) return;
@@ -399,6 +451,7 @@ export function BookPageSurface({
       pageIndex,
       clientX,
       clientY,
+      isRotated,
     );
     if (mark) {
       setHoverGuideY(null);
@@ -407,13 +460,15 @@ export function BookPageSurface({
   };
 
   const handlePlacePdfMark = (clientX: number, clientY: number) => {
-    void clientX;
     const imgEl = pdfImgRef.current;
     if (!imgEl || !onPlaceLineMark) return;
     const imgRect = imgEl.getBoundingClientRect();
-    const box = getContainedImageBox(imgEl);
+    const box = getContainedImageBox(imgEl, isRotated);
     if (box.height <= 0) return;
-    const relY = (clientY - (imgRect.top + box.top)) / box.height;
+    const localYFromImgTop = isRotated
+      ? imgRect.right - clientX
+      : clientY - imgRect.top;
+    const relY = (localYFromImgTop - box.top) / box.height;
     const clampedY = Math.max(0.02, Math.min(0.98, relY));
     setHoverGuideY(null);
     onPlaceLineMark({
@@ -461,18 +516,24 @@ export function BookPageSurface({
       }}
       className={`paper-grain relative flex h-full w-full flex-col justify-between overflow-hidden ${
         isPdf
-          ? 'px-2 py-2 sm:px-4 sm:py-3'
-          : 'px-7 py-5 sm:px-12 sm:py-6 md:px-14'
+          ? isMobileLayout
+            ? 'p-1'
+            : 'px-1.5 py-1.5 sm:px-4 sm:py-3'
+          : isMobileLayout
+            ? `px-3.5 ${isFullscreen ? 'pt-2.5 pb-1.5' : 'pt-9 pb-2'}`
+            : 'px-5 py-4 sm:px-12 sm:py-6 md:px-14'
       }`}
     >
       {/* Silk Bookmark Ribbon */}
       {isBookmarked && (
         <div
           aria-label="Bookmarked page"
-          className="pointer-events-none absolute top-0 right-7 z-20 flex flex-col items-center drop-shadow-md"
+          className={`pointer-events-none absolute top-0 z-20 flex flex-col items-center drop-shadow-md ${
+            isMobileLayout ? 'right-4' : 'right-7'
+          }`}
         >
           <div
-            className="h-11 w-4 bg-gradient-to-b from-red-700 via-red-600 to-red-700"
+            className={`${isMobileLayout ? 'h-7 w-3' : 'h-11 w-4'} bg-gradient-to-b from-red-700 via-red-600 to-red-700`}
             style={{
               clipPath: 'polygon(0 0, 100% 0, 100% 100%, 50% 78%, 0 100%)',
             }}
@@ -480,11 +541,13 @@ export function BookPageSurface({
         </div>
       )}
 
-      {/* Running Header */}
-      {!isPdf && (
+      {/* Running Header (hidden on compact mobile screens to maximize text area) */}
+      {!isPdf && !isMobileLayout && (
         <div
           style={{ color: palette.mutedText }}
-          className="mb-3 flex shrink-0 items-center justify-between text-xs tracking-wider uppercase select-none"
+          className={`flex shrink-0 items-center justify-between tracking-wider uppercase select-none ${
+            isCompactHeight ? 'mb-1 text-[10px]' : 'mb-3 text-xs'
+          }`}
         >
           <span className="max-w-[75%] truncate">
             {side === 'left'
@@ -500,12 +563,14 @@ export function BookPageSurface({
         {isPdf ? (
           <div
             ref={pdfContainerRef}
-            onMouseMove={(e) => {
+            onPointerMove={(e) => {
               if (!isMarkingLine || !pdfContainerRef.current) return;
               const rect = pdfContainerRef.current.getBoundingClientRect();
-              setHoverGuideY(e.clientY - rect.top);
+              setHoverGuideY(
+                isRotated ? rect.right - e.clientX : e.clientY - rect.top,
+              );
             }}
-            onMouseLeave={() => setHoverGuideY(null)}
+            onPointerLeave={() => setHoverGuideY(null)}
             onClick={(e) => {
               if (!isMarkingLine || !pdfImageUrl) return;
               e.stopPropagation();
@@ -565,7 +630,11 @@ export function BookPageSurface({
               >
                 <div className="relative flex items-center">
                   <div className="h-[2.5px] w-full bg-gradient-to-r from-amber-500 via-orange-500 to-amber-500/40 shadow-[0_0_8px_rgba(245,158,11,0.45)]" />
-                  <div className="pointer-events-auto absolute -top-5 left-1 inline-flex items-center gap-1 rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-stone-950 shadow-md">
+                  <div
+                    ref={pdfBadgeRef}
+                    style={{ top: '-22px' }}
+                    className="pointer-events-auto absolute left-1 inline-flex items-center gap-1 rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-stone-950 shadow-md"
+                  >
                     <span>Last read</span>
                     {onClearLineMark && (
                       <button
@@ -576,7 +645,7 @@ export function BookPageSurface({
                           e.stopPropagation();
                           onClearLineMark();
                         }}
-                        className="ml-0.5 cursor-pointer rounded-full px-1 leading-none hover:bg-black/15"
+                        className="ml-0.5 cursor-pointer rounded-full px-1.5 py-0.5 text-xs leading-none hover:bg-black/15"
                       >
                         ×
                       </button>
@@ -589,12 +658,14 @@ export function BookPageSurface({
         ) : (
           <div
             ref={bodyRef}
-            onMouseMove={(e) => {
+            onPointerMove={(e) => {
               if (!isMarkingLine || !bodyRef.current) return;
               const rect = bodyRef.current.getBoundingClientRect();
-              setHoverGuideY(e.clientY - rect.top);
+              setHoverGuideY(
+                isRotated ? rect.right - e.clientX : e.clientY - rect.top,
+              );
             }}
-            onMouseLeave={() => setHoverGuideY(null)}
+            onPointerLeave={() => setHoverGuideY(null)}
             onClick={(e) => {
               if (!isMarkingLine) return;
               e.stopPropagation();
@@ -639,7 +710,11 @@ export function BookPageSurface({
                     borderBottom: '2px solid rgba(245, 158, 11, 0.85)',
                   }}
                 />
-                <div className="pointer-events-auto absolute -top-4 right-0 inline-flex items-center gap-1 rounded-full bg-amber-500/95 px-2 py-0.5 text-[10px] font-bold text-stone-950 shadow-sm">
+                <div
+                  ref={reflowBadgeRef}
+                  style={{ top: '-18px' }}
+                  className="pointer-events-auto absolute right-0 inline-flex items-center gap-1 rounded-full bg-amber-500/95 px-2 py-0.5 text-[10px] font-bold text-stone-950 shadow-sm"
+                >
                   <span>Last read</span>
                   {onClearLineMark && (
                     <button
@@ -650,7 +725,7 @@ export function BookPageSurface({
                         e.stopPropagation();
                         onClearLineMark();
                       }}
-                      className="ml-0.5 cursor-pointer rounded-full px-1 leading-none hover:bg-black/15"
+                      className="ml-0.5 cursor-pointer rounded-full px-1.5 py-0.5 text-xs leading-none hover:bg-black/15"
                     >
                       ×
                     </button>
@@ -752,13 +827,17 @@ export function BookPageSurface({
         )}
       </div>
 
-      {/* Running Footer */}
-      <div
-        style={{ color: palette.mutedText }}
-        className={`${isPdf ? 'mt-1' : 'mt-3'} flex shrink-0 items-center justify-center text-xs tabular-nums select-none`}
-      >
-        <span>{pageIndex + 1}</span>
-      </div>
+      {/* Running Footer (only shown on mobile when fullscreen hides the top page pill) */}
+      {(!isMobileLayout || isFullscreen) && (
+        <div
+          style={{ color: palette.mutedText }}
+          className={`${
+            isPdf || isMobileLayout ? 'mt-0.5 text-[10px]' : 'mt-3 text-xs'
+          } flex shrink-0 items-center justify-center tabular-nums select-none`}
+        >
+          <span>{pageIndex + 1}</span>
+        </div>
+      )}
     </div>
   );
 }

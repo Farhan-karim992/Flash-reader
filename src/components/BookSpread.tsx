@@ -33,6 +33,10 @@ interface BookSpreadProps {
   currentPage: number; // In double mode: even left page index; in single mode: page index
   totalPages: number;
   isDoublePage: boolean;
+  isCompactHeight?: boolean;
+  isMobileLayout?: boolean;
+  isFullscreen?: boolean;
+  isRotated?: boolean;
   isPdf: boolean;
   slices?: BookPageSlice[];
   pdfImages?: Record<number, string>;
@@ -59,6 +63,10 @@ export const BookSpread = forwardRef<BookSpreadHandle, BookSpreadProps>(
       currentPage,
       totalPages,
       isDoublePage,
+      isCompactHeight = false,
+      isMobileLayout = false,
+      isFullscreen = false,
+      isRotated = false,
       isPdf,
       slices,
       pdfImages,
@@ -95,13 +103,27 @@ export const BookSpread = forwardRef<BookSpreadHandle, BookSpreadProps>(
     if (!el || !onMeasureContentBox) return;
 
     const notify = () => {
-      const rect = el.getBoundingClientRect();
+      const localW = el.clientWidth;
+      const localH = el.clientHeight;
+      if (localW <= 0 || localH <= 0) return;
       // Match BookPageSurface padding + running header/footer
       const vw = window.innerWidth;
-      const horizPad = vw >= 768 ? 112 : vw >= 640 ? 96 : 56;
-      const vertPad = vw >= 640 ? 112 : 96;
-      const cw = Math.max(180, Math.floor(rect.width - horizPad));
-      const ch = Math.max(220, Math.floor(rect.height - vertPad));
+      const horizPad = isMobileLayout
+        ? 28
+        : vw >= 768
+          ? 112
+          : vw >= 640
+            ? 96
+            : 40;
+      const vertPad = isMobileLayout
+        ? isFullscreen
+          ? 34
+          : 46
+        : vw >= 640
+          ? 112
+          : 84;
+      const cw = Math.max(180, Math.floor(localW - horizPad));
+      const ch = Math.max(200, Math.floor(localH - vertPad));
       onMeasureContentBox(cw, ch);
     };
 
@@ -109,7 +131,14 @@ export const BookSpread = forwardRef<BookSpreadHandle, BookSpreadProps>(
     const observer = new ResizeObserver(notify);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [onMeasureContentBox, isDoublePage]);
+  }, [
+    onMeasureContentBox,
+    isDoublePage,
+    isCompactHeight,
+    isMobileLayout,
+    isFullscreen,
+    isRotated,
+  ]);
 
   const cancelAnimation = useCallback(() => {
     if (animRef.current !== null) {
@@ -236,7 +265,10 @@ export const BookSpread = forwardRef<BookSpreadHandle, BookSpreadProps>(
     const rect = bookRef.current?.getBoundingClientRect();
     if (!rect) return;
 
-    const relX = (e.clientX - rect.left) / rect.width;
+    const localWidth = isRotated ? rect.height : rect.width;
+    const localLeft = isRotated ? rect.top : rect.left;
+    const pointerCoord = isRotated ? e.clientY : e.clientX;
+    const relX = (pointerCoord - localLeft) / Math.max(1, localWidth);
     const direction: 'next' | 'prev' =
       isDoublePage ? (relX >= 0.5 ? 'next' : 'prev') : relX >= 0.35 ? 'next' : 'prev';
 
@@ -246,8 +278,8 @@ export const BookSpread = forwardRef<BookSpreadHandle, BookSpreadProps>(
     dragRef.current = {
       active: true,
       direction,
-      startX: e.clientX,
-      lastX: e.clientX,
+      startX: pointerCoord,
+      lastX: pointerCoord,
       moved: false,
     };
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -259,8 +291,9 @@ export const BookSpread = forwardRef<BookSpreadHandle, BookSpreadProps>(
     const rect = bookRef.current?.getBoundingClientRect();
     if (!rect) return;
 
-    const dx = e.clientX - drag.startX;
-    drag.lastX = e.clientX;
+    const pointerCoord = isRotated ? e.clientY : e.clientX;
+    const dx = pointerCoord - drag.startX;
+    drag.lastX = pointerCoord;
     if (Math.abs(dx) > 8) {
       drag.moved = true;
     }
@@ -270,7 +303,8 @@ export const BookSpread = forwardRef<BookSpreadHandle, BookSpreadProps>(
     // Clear accidental text selection during page drag
     window.getSelection()?.removeAllRanges();
 
-    const halfWidth = isDoublePage ? rect.width * 0.5 : rect.width * 0.7;
+    const localWidth = isRotated ? rect.height : rect.width;
+    const halfWidth = isDoublePage ? localWidth * 0.5 : localWidth * 0.7;
     const rawProgress =
       drag.direction === 'next' ? -dx / halfWidth : dx / halfWidth;
     const clamped = Math.max(0.02, Math.min(0.98, rawProgress));
@@ -305,7 +339,10 @@ export const BookSpread = forwardRef<BookSpreadHandle, BookSpreadProps>(
 
       const rect = bookRef.current?.getBoundingClientRect();
       if (rect) {
-        const relX = (e.clientX - rect.left) / rect.width;
+        const localWidth = isRotated ? rect.height : rect.width;
+        const localLeft = isRotated ? rect.top : rect.left;
+        const pointerCoord = isRotated ? e.clientY : e.clientX;
+        const relX = (pointerCoord - localLeft) / Math.max(1, localWidth);
         if (isDoublePage) {
           if (relX > 0.65 && canGoNext) triggerTurn('next');
           else if (relX < 0.35 && canGoPrev) triggerTurn('prev');
@@ -323,7 +360,8 @@ export const BookSpread = forwardRef<BookSpreadHandle, BookSpreadProps>(
         ? Math.min(totalPages - 1, currentPage + step)
         : Math.max(0, currentPage - step);
 
-    if (currentProgress >= 0.28) {
+    const commitThreshold = isDoublePage ? 0.28 : 0.18;
+    if (currentProgress >= commitThreshold) {
       if (settings.pageTurnSound) {
         playPageTurnSound();
       }
@@ -359,6 +397,10 @@ export const BookSpread = forwardRef<BookSpreadHandle, BookSpreadProps>(
       pdfError={pdfError}
       isPdf={isPdf}
       isBookmarked={bookmarkedPages.has(idx)}
+      isCompactHeight={isCompactHeight}
+      isMobileLayout={isMobileLayout}
+      isFullscreen={isFullscreen}
+      isRotated={isRotated}
       lineMark={lineMark}
       isMarkingLine={isMarkingLine}
       onPlaceLineMark={onPlaceLineMark}
@@ -368,10 +410,16 @@ export const BookSpread = forwardRef<BookSpreadHandle, BookSpreadProps>(
     />
   );
 
-  // Page stack visual thickness (3px to 10px)
+  // Page stack visual thickness (removed on mobile phones so reading text fills edge-to-edge)
   const leftRatio = totalPages > 1 ? currentPage / (totalPages - 1) : 0;
-  const leftStackPx = isDoublePage ? Math.round(2 + leftRatio * 8) : 0;
-  const rightStackPx = Math.round(2 + (1 - leftRatio) * 8);
+  const leftStackPx = isMobileLayout
+    ? 0
+    : isDoublePage
+      ? Math.round(2 + leftRatio * 8)
+      : 0;
+  const rightStackPx = isMobileLayout
+    ? 0
+    : Math.round(2 + (1 - leftRatio) * 8);
 
   // Determine pages shown on base spread and turning leaf
   const baseLeftIndex =
@@ -388,31 +436,49 @@ export const BookSpread = forwardRef<BookSpreadHandle, BookSpreadProps>(
   const arcShadow = Math.sin(progress * Math.PI);
 
   return (
-    <div className="flex h-full w-full items-center justify-center p-0 sm:p-0.5">
-      {/* Outer Hardcover Book Boards filling 100% of viewport */}
+    <div
+      className={`flex h-full w-full items-center justify-center ${
+        isMobileLayout ? 'p-0' : 'p-0 sm:p-0.5'
+      }`}
+    >
+      {/* Outer Hardcover Book Boards (edge-to-edge on phones) */}
       <div
         ref={bookRef}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        style={{ backgroundColor: coverAccent }}
-        className="book-stage relative h-full w-full select-none p-1 shadow-[0_20px_50px_rgba(15,23,42,0.25)] ring-1 ring-black/15 sm:rounded-md sm:p-1.5"
+        style={isMobileLayout ? undefined : { backgroundColor: coverAccent }}
+        className={`book-stage relative h-full w-full touch-none select-none ${
+          isMobileLayout
+            ? 'rounded-none p-0'
+            : 'p-1 shadow-[0_20px_50px_rgba(15,23,42,0.25)] ring-1 ring-black/15 sm:rounded-md sm:p-1.5'
+        }`}
       >
         {/* Subtle leather cover texture */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 rounded-lg bg-gradient-to-br from-white/10 via-transparent to-black/35"
-        />
+        {!isMobileLayout && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 rounded-lg bg-gradient-to-br from-white/10 via-transparent to-black/35"
+          />
+        )}
 
         {/* Inner Page Block with stacked paper edges */}
         <div
-          style={{
-            borderLeftWidth: `${leftStackPx}px`,
-            borderRightWidth: `${rightStackPx}px`,
-            borderColor: palette.edgeColor,
-          }}
-          className="preserve-3d relative flex h-full w-full overflow-hidden rounded-[4px] border-y border-y-black/15 shadow-inner"
+          style={
+            isMobileLayout
+              ? undefined
+              : {
+                  borderLeftWidth: `${leftStackPx}px`,
+                  borderRightWidth: `${rightStackPx}px`,
+                  borderColor: palette.edgeColor,
+                }
+          }
+          className={`preserve-3d relative flex h-full w-full overflow-hidden ${
+            isMobileLayout
+              ? 'rounded-none border-0'
+              : 'rounded-[4px] border-y border-y-black/15 shadow-inner'
+          }`}
         >
           {isDoublePage ? (
             <>
