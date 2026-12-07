@@ -7,6 +7,7 @@ import {
   List,
   Maximize2,
   Moon,
+  PenLine,
   SlidersHorizontal,
   Sun,
   Volume2,
@@ -19,13 +20,18 @@ import type {
   ReaderFont,
   ReaderSettings,
   ReaderTheme,
+  ReadingLineMark,
 } from '../types/book';
 import {
   findPageForProgressRatio,
   paginateChapters,
 } from '../lib/paginator';
 import { PdfBookSession } from '../lib/pdfRenderer';
-import { saveReadingProgress, toggleBookmark } from '../lib/storage';
+import {
+  saveLineMark,
+  saveReadingProgress,
+  toggleBookmark,
+} from '../lib/storage';
 import { DARK_UI_THEME, GREY_UI_THEME } from '../lib/themes';
 import { BookSpread, type BookSpreadHandle } from './BookSpread';
 
@@ -53,6 +59,7 @@ export function BookReader({
   const [drawerOpen, setDrawerOpen] = useState<'toc' | 'bookmarks' | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isMarkingLine, setIsMarkingLine] = useState(false);
 
   // PDF session state
   const spreadRef = useRef<BookSpreadHandle>(null);
@@ -325,6 +332,52 @@ export function BookReader({
     }
   };
 
+  const handlePlaceLineMark = useCallback(
+    async (mark: ReadingLineMark) => {
+      setIsMarkingLine(false);
+      const updated = await saveLineMark(book.id, mark);
+      if (updated) {
+        onBookUpdated(updated);
+      }
+    },
+    [book.id, onBookUpdated],
+  );
+
+  const handleClearLineMark = useCallback(async () => {
+    setIsMarkingLine(false);
+    const updated = await saveLineMark(book.id, null);
+    if (updated) {
+      onBookUpdated(updated);
+    }
+  }, [book.id, onBookUpdated]);
+
+  const lineMarkPage = useMemo(() => {
+    if (!book.lineMark) return null;
+    if (
+      book.format !== 'pdf' &&
+      pagination &&
+      book.lineMark.charOffset !== undefined
+    ) {
+      const target = book.lineMark.charOffset;
+      const idx = pagination.pages.findIndex(
+        (p) => target >= p.charStart && target < p.charEnd,
+      );
+      if (idx >= 0) return idx;
+    }
+    return Math.max(0, Math.min(book.lineMark.pageIndex, Math.max(0, totalPages - 1)));
+  }, [book.format, book.lineMark, pagination, totalPages]);
+
+  useEffect(() => {
+    if (!isMarkingLine) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsMarkingLine(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isMarkingLine]);
+
   const toggleFullscreen = async () => {
     try {
       const doc = document as Document & {
@@ -427,6 +480,10 @@ export function BookReader({
           pdfImages={pdfImages}
           pdfError={pdfError}
           bookmarkedPages={bookmarkedPages}
+          lineMark={book.lineMark}
+          isMarkingLine={isMarkingLine}
+          onPlaceLineMark={(mark) => void handlePlaceLineMark(mark)}
+          onClearLineMark={() => void handleClearLineMark()}
           settings={settings}
           onPageChange={handlePageChange}
           onMeasureContentBox={handleMeasureContentBox}
@@ -460,8 +517,65 @@ export function BookReader({
             <span>Fullscreen</span>
           </button>
 
+          {/* Top-center prompt when choosing a reading line */}
+          {isMarkingLine && (
+            <div
+              style={pillStyle}
+              className={`fixed top-3 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2.5 rounded-full border px-4 py-1.5 text-xs font-semibold shadow-lg backdrop-blur-md ${pillClass}`}
+            >
+              <span className="h-2 w-2 animate-pulse rounded-full bg-amber-500" />
+              <span>Click any line to mark where you left off</span>
+              <button
+                type="button"
+                onClick={() => setIsMarkingLine(false)}
+                className="cursor-pointer rounded-full px-2 py-0.5 text-[11px] opacity-75 hover:bg-black/10 hover:opacity-100"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+
           {/* Subtle Floating Top-Right Reader Menu Pill */}
           <div className="fixed top-3 right-3 z-40 flex items-center gap-1.5">
+            {book.lineMark &&
+              lineMarkPage !== null &&
+              lineMarkPage !== currentPage &&
+              !(isDoublePage && lineMarkPage === currentPage + 1) && (
+                <button
+                  type="button"
+                  title="Jump to your marked reading line"
+                  onClick={() => handlePageChange(lineMarkPage)}
+                  style={pillStyle}
+                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs font-semibold opacity-85 shadow-lg backdrop-blur-md transition hover:opacity-100 ${pillClass}`}
+                >
+                  <span className="h-2 w-2 rounded-full bg-amber-500" />
+                  <span className="hidden sm:inline">Line P. {lineMarkPage + 1}</span>
+                </button>
+              )}
+
+            <button
+              type="button"
+              title={
+                isMarkingLine
+                  ? 'Cancel line marking'
+                  : book.lineMark
+                    ? 'Move reading line mark (or double-click any line)'
+                    : 'Mark exact reading line (or double-click any line)'
+              }
+              onClick={() => setIsMarkingLine((prev) => !prev)}
+              style={isMarkingLine ? undefined : pillStyle}
+              className={`relative cursor-pointer rounded-full border p-2 shadow-lg backdrop-blur-md transition ${
+                isMarkingLine
+                  ? 'border-amber-400 bg-amber-500 text-stone-950 opacity-100'
+                  : `${pillClass} opacity-70 hover:opacity-100`
+              }`}
+            >
+              <PenLine className="h-3.5 w-3.5" />
+              {book.lineMark && !isMarkingLine && (
+                <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-amber-500" />
+              )}
+            </button>
+
             <button
               type="button"
               title={isSpreadBookmarked ? 'Remove bookmark' : 'Bookmark this page'}
@@ -654,6 +768,85 @@ export function BookReader({
                 <Bookmark className="h-3.5 w-3.5 text-rose-500" />
                 Bookmarks ({book.bookmarks.length})
               </button>
+            </div>
+
+            {/* Last-Read Line Marker Status */}
+            <div
+              style={
+                darkUi
+                  ? undefined
+                  : {
+                      backgroundColor: ui.surfaceBg,
+                      borderColor: ui.borderColor,
+                    }
+              }
+              className={`rounded-xl border p-2.5 text-xs ${
+                darkUi ? 'border-stone-800 bg-stone-950/60' : ''
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-semibold">
+                  <PenLine className="h-3.5 w-3.5 text-amber-500" />
+                  <span>Reading Line Mark</span>
+                </span>
+                {book.lineMark && lineMarkPage !== null ? (
+                  <span className="text-[11px] tabular-nums opacity-75">
+                    P. {lineMarkPage + 1}
+                  </span>
+                ) : (
+                  <span className="text-[11px] opacity-60">Not set</span>
+                )}
+              </div>
+              {book.lineMark?.excerpt && (
+                <p
+                  className={`mt-1 line-clamp-1 text-[11px] italic ${
+                    darkUi ? 'text-stone-400' : 'text-slate-600'
+                  }`}
+                >
+                  “{book.lineMark.excerpt}”
+                </p>
+              )}
+              <div className="mt-2 flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setIsMarkingLine(true);
+                  }}
+                  className={`flex-1 cursor-pointer rounded-lg border py-1 text-[11px] font-semibold ${
+                    darkUi
+                      ? 'border-stone-700 bg-stone-800 text-stone-200 hover:bg-stone-700'
+                      : 'border-slate-300 bg-white/75 text-slate-800 hover:bg-white'
+                  }`}
+                >
+                  {book.lineMark ? 'Move Mark' : 'Mark a Line'}
+                </button>
+                {book.lineMark && lineMarkPage !== null && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handlePageChange(lineMarkPage);
+                        setMenuOpen(false);
+                      }}
+                      className="cursor-pointer rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-stone-950 hover:bg-amber-400"
+                    >
+                      Go
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleClearLineMark()}
+                      className={`cursor-pointer rounded-lg border px-2 py-1 text-[11px] font-semibold ${
+                        darkUi
+                          ? 'border-stone-700 text-stone-400 hover:bg-stone-800 hover:text-stone-200'
+                          : 'border-slate-300 text-slate-600 hover:bg-white'
+                      }`}
+                    >
+                      Clear
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
 
             {/* Paper Theme */}

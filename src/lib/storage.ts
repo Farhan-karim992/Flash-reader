@@ -3,6 +3,7 @@ import type {
   BookRecord,
   BookmarkEntry,
   ReaderSettings,
+  ReadingLineMark,
 } from '../types/book';
 
 const DB_NAME = 'folio-reader-library-v1';
@@ -185,6 +186,22 @@ export async function toggleBookmark(
     return {
       ...existing,
       bookmarks: nextBookmarks,
+    };
+  });
+}
+
+export async function saveLineMark(
+  id: string,
+  lineMark: ReadingLineMark | null,
+): Promise<BookRecord | undefined> {
+  return updateBookRecord(id, (existing) => {
+    if (!lineMark) {
+      const { lineMark: _removed, ...rest } = existing;
+      return rest;
+    }
+    return {
+      ...existing,
+      lineMark,
     };
   });
 }

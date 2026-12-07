@@ -14,6 +14,7 @@ import {
   getBookContent,
   listBooks,
   saveBook,
+  saveLineMark,
   saveReadingProgress,
   toggleBookmark,
 } from './storage';
@@ -221,6 +222,18 @@ describe('IndexedDB Library Storage & Progress Persistence', () => {
 
     const booksList = await listBooks();
     expect(booksList.some((b) => b.id === sample.book.id)).toBe(true);
+
+    const withLineMark = await saveLineMark(sample.book.id, {
+      pageIndex: 6,
+      charOffset: 420,
+      excerpt: 'Curiouser and curiouser!',
+      updatedAt: Date.now(),
+    });
+    expect(withLineMark?.lineMark?.charOffset).toBe(420);
+    expect(withLineMark?.lineMark?.excerpt).toBe('Curiouser and curiouser!');
+
+    const clearedLineMark = await saveLineMark(sample.book.id, null);
+    expect(clearedLineMark?.lineMark).toBeUndefined();
 
     await deleteBook(sample.book.id);
     const afterDelete = await getBook(sample.book.id);

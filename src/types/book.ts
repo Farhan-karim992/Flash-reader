@@ -14,6 +14,14 @@ export interface BookmarkEntry {
   createdAt: number;
 }
 
+export interface ReadingLineMark {
+  pageIndex: number;
+  charOffset?: number;
+  yRatio?: number;
+  excerpt?: string;
+  updatedAt: number;
+}
+
 export interface TocEntry {
   title: string;
   chapterIndex?: number;
@@ -65,6 +73,7 @@ export interface BookRecord {
   currentPage: number;
   progressRatio: number;
   bookmarks: BookmarkEntry[];
+  lineMark?: ReadingLineMark;
   toc: TocEntry[];
   isSample?: boolean;
 }

@@ -6,7 +6,11 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { BookPageSlice, ReaderSettings } from '../types/book';
+import type {
+  BookPageSlice,
+  ReaderSettings,
+  ReadingLineMark,
+} from '../types/book';
 import { BookPageSurface } from './BookPageSurface';
 import { THEME_PALETTES } from '../lib/themes';
 import { playPageTurnSound } from '../lib/sound';
@@ -34,6 +38,10 @@ interface BookSpreadProps {
   pdfImages?: Record<number, string>;
   pdfError?: string | null;
   bookmarkedPages: Set<number>;
+  lineMark?: ReadingLineMark;
+  isMarkingLine?: boolean;
+  onPlaceLineMark?: (mark: ReadingLineMark) => void;
+  onClearLineMark?: () => void;
   settings: ReaderSettings;
   onPageChange: (nextPage: number) => void;
   onMeasureContentBox?: (width: number, height: number) => void;
@@ -56,6 +64,10 @@ export const BookSpread = forwardRef<BookSpreadHandle, BookSpreadProps>(
       pdfImages,
       pdfError,
       bookmarkedPages,
+      lineMark,
+      isMarkingLine = false,
+      onPlaceLineMark,
+      onClearLineMark,
       settings,
       onPageChange,
       onMeasureContentBox,
@@ -218,6 +230,7 @@ export const BookSpread = forwardRef<BookSpreadHandle, BookSpreadProps>(
 
   // Interactive corner/edge drag-to-turn
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isMarkingLine) return;
     if (e.button !== 0) return;
     if (flip && !flip.isDragging) return;
     const rect = bookRef.current?.getBoundingClientRect();
@@ -346,6 +359,10 @@ export const BookSpread = forwardRef<BookSpreadHandle, BookSpreadProps>(
       pdfError={pdfError}
       isPdf={isPdf}
       isBookmarked={bookmarkedPages.has(idx)}
+      lineMark={lineMark}
+      isMarkingLine={isMarkingLine}
+      onPlaceLineMark={onPlaceLineMark}
+      onClearLineMark={onClearLineMark}
       settings={settings}
       isEndpaper={idx < 0 || idx >= totalPages}
     />
